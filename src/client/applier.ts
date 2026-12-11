@@ -296,14 +296,17 @@ html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-bubble-ink
 /* Scoped on-accent foreground ink: when the user customizes accent, rebind
    --dsw-alias-label-primary-foreground ONLY on controls whose background is
    --dsw-alias-brand-primary / --dsw-alias-button-primary-fill (primary buttons,
-   active feedback chips, checked switches, onboarding checkboxes, and
-   explicit accent badges), covering both #root and body-level portals while
-   leaving neutral label-primary consumers (QuestionComposer checkboxes,
-   step indicators, danger buttons) paired with global text. */
+   active feedback chips, checked switches, dsh-better-sidebar checked switch
+   thumbs, onboarding checkboxes, and explicit accent badges), covering both
+   #root and body-level portals while leaving neutral label-primary consumers
+   (QuestionComposer checkboxes, step indicators, danger buttons) paired with
+   global text. */
 html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-accent-ink-light]:not([data-ds-dark-theme]):not([data-theme="dark"]) :is(
   button:is([class*="_primary"]:not([class*="danger" i]), [class*="_info"], [class*="_chipActive"]),
   a[class*="_primary"],
   [role="switch"][aria-checked="true"],
+  [class*="_cardOn"] [class*="_cardSwitchThumb"],
+  input:checked + [class*="_switchTrack"] [class*="_switchThumb"],
   input:checked + [class*="_indicator"],
   [data-dsw-accent-surface]
 ) {
@@ -313,6 +316,8 @@ html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-accent-ink
   button:is([class*="_primary"]:not([class*="danger" i]), [class*="_info"], [class*="_chipActive"]),
   a[class*="_primary"],
   [role="switch"][aria-checked="true"],
+  [class*="_cardOn"] [class*="_cardSwitchThumb"],
+  input:checked + [class*="_switchTrack"] [class*="_switchThumb"],
   input:checked + [class*="_indicator"],
   [data-dsw-accent-surface]
 ),
@@ -320,6 +325,8 @@ html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-accent-ink
   button:is([class*="_primary"]:not([class*="danger" i]), [class*="_info"], [class*="_chipActive"]),
   a[class*="_primary"],
   [role="switch"][aria-checked="true"],
+  [class*="_cardOn"] [class*="_cardSwitchThumb"],
+  input:checked + [class*="_switchTrack"] [class*="_switchThumb"],
   input:checked + [class*="_indicator"],
   [data-dsw-accent-surface]
 ) {
@@ -333,6 +340,25 @@ html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-accent-ink
    against the opaque label-primary pill. Enforce the high-contrast inverted
    label ink on all solid tags. */
 :is(#root, body) [data-tone='solid'] {
+  color: var(--dsw-alias-label-primary-inverted) !important;
+}
+/* dsh-better-sidebar checked switch thumbs & solid buttons:
+   dsh-better-sidebar pairs opaque --dsw-alias-button-primary-fill switch
+   tracks and --dsw-alias-label-primary buttons (.done / .pluginCopyBtn)
+   with --dsw-alias-bg-layer-3 for the thumb/text. Because bg-layer-3 is a
+   surface token baked with modalAlpha inside settings dialogs (turning
+   transparent at modalAlpha: 0), checked switch thumbs vanish into solid
+   pills and solid button labels disappear. Bind checked thumbs to
+   --dsw-alias-label-primary-foreground (which tracks stock, imageDark, and
+   scoped custom accent ink) and solid button labels to
+   --dsw-alias-label-primary-inverted. */
+:is(#root, body) [class*="_cardOn"] [class*="_cardSwitchThumb"],
+:is(#root, body) input:checked + [class*="_switchTrack"] [class*="_switchThumb"] {
+  background: var(--dsw-alias-label-primary-foreground) !important;
+}
+:is(#root, body) [class*="_popupDialog"] button:is([class$="_done"], [class*="_done "], [class*="_done_"]),
+:is(#root, body) [class*="_pluginModal"] button:is([class$="_done"], [class*="_done "], [class*="_done_"]),
+:is(#root, body) button[class*="_pluginCopyBtn"] {
   color: var(--dsw-alias-label-primary-inverted) !important;
 }
 /* Deliverables & changed-files cards (translucency support):

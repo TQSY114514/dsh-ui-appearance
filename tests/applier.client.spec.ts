@@ -913,5 +913,122 @@ describe('AppearanceApplier', () => {
     expect(css).toContain('--lc-control-track: var(--dsw-alias-bg-layer-2);')
     applier.dispose()
   })
+
+  it('keeps dsh-better-sidebar checked switch thumbs and solid button labels legible across custom accents and modalAlpha', () => {
+    const { ctx } = fakeCtx()
+    const applier = new AppearanceApplier(ctx)
+    const css = document.getElementById(STYLE_ID)?.textContent ?? ''
+    const html = document.documentElement
+    const body = document.body
+
+    expect(css).toContain('background: var(--dsw-alias-label-primary-foreground) !important;')
+    expect(css).toContain('color: var(--dsw-alias-label-primary-inverted) !important;')
+
+    applier.apply(full({
+      light: { ...DEFAULT_SETTINGS.light, accent: '#f5e050' },
+      dark: { ...DEFAULT_SETTINGS.dark, accent: '#1a1a2e' },
+    }))
+
+    const portal = document.createElement('div')
+    portal.setAttribute('role', 'dialog')
+
+    // Checked row switch
+    const rowSwitchOn = document.createElement('label')
+    const rowInputOn = document.createElement('input')
+    rowInputOn.type = 'checkbox'
+    rowInputOn.checked = true
+    const rowTrackOn = document.createElement('span')
+    rowTrackOn.className = '_2vuxea_switchTrack'
+    const rowThumbOn = document.createElement('span')
+    rowThumbOn.className = '_2vuxea_switchThumb'
+    rowTrackOn.append(rowThumbOn)
+    rowSwitchOn.append(rowInputOn, rowTrackOn)
+
+    // Unchecked row switch
+    const rowSwitchOff = document.createElement('label')
+    const rowInputOff = document.createElement('input')
+    rowInputOff.type = 'checkbox'
+    rowInputOff.checked = false
+    const rowTrackOff = document.createElement('span')
+    rowTrackOff.className = '_2vuxea_switchTrack'
+    const rowThumbOff = document.createElement('span')
+    rowThumbOff.className = '_2vuxea_switchThumb'
+    rowTrackOff.append(rowThumbOff)
+    rowSwitchOff.append(rowInputOff, rowTrackOff)
+
+    // Enabled card switch vs disabled card switch
+    const cardOn = document.createElement('div')
+    cardOn.className = '_2vuxea_card _2vuxea_cardOn'
+    const cardThumbOn = document.createElement('span')
+    cardThumbOn.className = '_2vuxea_cardSwitchThumb'
+    cardOn.append(cardThumbOn)
+
+    const cardOff = document.createElement('div')
+    cardOff.className = '_2vuxea_card'
+    const cardThumbOff = document.createElement('span')
+    cardThumbOff.className = '_2vuxea_cardSwitchThumb'
+    cardOff.append(cardThumbOff)
+
+    // Solid buttons (.done inside popup/plugin modal and .pluginCopyBtn) vs unrelated ._other_done
+    const popupDialog = document.createElement('div')
+    popupDialog.className = '_2vuxea_popupDialog'
+    const popupDone = document.createElement('button')
+    popupDone.type = 'button'
+    popupDone.className = '_2vuxea_done'
+    popupDialog.append(popupDone)
+
+    const pluginModal = document.createElement('div')
+    pluginModal.className = '_2vuxea_pluginModal'
+    const pluginDone = document.createElement('button')
+    pluginDone.type = 'button'
+    pluginDone.className = '_2vuxea_done'
+    const copyBtn = document.createElement('button')
+    copyBtn.type = 'button'
+    copyBtn.className = '_2vuxea_pluginCopyBtn'
+    pluginModal.append(pluginDone, copyBtn)
+
+    const unrelatedDone = document.createElement('button')
+    unrelatedDone.type = 'button'
+    unrelatedDone.className = '_other_done'
+
+    portal.append(rowSwitchOn, rowSwitchOff, cardOn, cardOff, popupDialog, pluginModal, unrelatedDone)
+    body.append(portal)
+
+    try {
+      const thumbBgSelector = ':is(#root, body) :is([class*="_cardOn"] [class*="_cardSwitchThumb"], input:checked + [class*="_switchTrack"] [class*="_switchThumb"])'
+      const accentLightSelector = 'html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-accent-ink-light]:not([data-ds-dark-theme]):not([data-theme="dark"]) :is([class*="_cardOn"] [class*="_cardSwitchThumb"], input:checked + [class*="_switchTrack"] [class*="_switchThumb"])'
+      const accentDarkSelector = ':is(html[data-ds-dark-theme], html[data-theme="dark"]) body[data-dsw-accent-ink-dark] :is([class*="_cardOn"] [class*="_cardSwitchThumb"], input:checked + [class*="_switchTrack"] [class*="_switchThumb"])'
+      const solidBtnSelector = ':is(#root, body) :is([class*="_popupDialog"] button:is([class$="_done"], [class*="_done "], [class*="_done_"]), [class*="_pluginModal"] button:is([class$="_done"], [class*="_done "], [class*="_done_"]), button[class*="_pluginCopyBtn"])'
+
+      expect(rowThumbOn.matches(thumbBgSelector)).toBe(true)
+      expect(cardThumbOn.matches(thumbBgSelector)).toBe(true)
+      expect(rowThumbOff.matches(thumbBgSelector)).toBe(false)
+      expect(cardThumbOff.matches(thumbBgSelector)).toBe(false)
+
+      expect(rowThumbOn.matches(accentLightSelector)).toBe(true)
+      expect(cardThumbOn.matches(accentLightSelector)).toBe(true)
+      expect(rowThumbOff.matches(accentLightSelector)).toBe(false)
+      expect(cardThumbOff.matches(accentLightSelector)).toBe(false)
+      expect(popupDone.matches(accentLightSelector)).toBe(false)
+      expect(copyBtn.matches(accentLightSelector)).toBe(false)
+
+      html.setAttribute('data-ds-dark-theme', '')
+      expect(rowThumbOn.matches(accentLightSelector)).toBe(false)
+      expect(rowThumbOn.matches(accentDarkSelector)).toBe(true)
+      expect(cardThumbOn.matches(accentDarkSelector)).toBe(true)
+      expect(rowThumbOff.matches(accentDarkSelector)).toBe(false)
+      expect(cardThumbOff.matches(accentDarkSelector)).toBe(false)
+      html.removeAttribute('data-ds-dark-theme')
+
+      expect(popupDone.matches(solidBtnSelector)).toBe(true)
+      expect(pluginDone.matches(solidBtnSelector)).toBe(true)
+      expect(copyBtn.matches(solidBtnSelector)).toBe(true)
+      expect(unrelatedDone.matches(solidBtnSelector)).toBe(false)
+    } finally {
+      html.removeAttribute('data-ds-dark-theme')
+      portal.remove()
+      applier.dispose()
+    }
+  })
 })
 
