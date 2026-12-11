@@ -2,7 +2,7 @@
 
 [中文](README.md) · English · [Contributing](CONTRIBUTING.md)
 
-The first appearance customization plugin in the DeepSeek Harness ecosystem supporting deep multi-dimensional UI parameter tuning — far beyond fixed presets, featuring 6-channel independent opacity controls (panel / sidebar / modals / menus & popovers / input / code blocks), frosted glass, wallpaper/video backgrounds, and smart palette derivation; works on both WebUI and DSH Desktop.
+A fine-grained appearance customization plugin for DeepSeek Harness — beyond fixed presets, featuring dual-mode 6-role palettes, 6-channel independent component opacity, component-level frosted glass, image/video backgrounds, and smart palette derivation; works on both WebUI and DSH Desktop.
 
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com/p/TQSY114514/dsh-ui-appearance/)
 [![npm version](https://img.shields.io/npm/v/dsh-ui-appearance.svg?style=flat-square&color=cb3837&labelColor=161b22&logo=npm&logoColor=white)](https://www.npmjs.com/package/dsh-ui-appearance)

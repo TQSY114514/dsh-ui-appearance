@@ -2,7 +2,7 @@
 
 [English](README.en.md) · 中文 · [参与贡献](CONTRIBUTING.md)
 
-DeepSeek Harness 生态中首个支持多维度 UI 参数深度自定义的外观插件 —— 不局限于固定预设，支持面板/侧边栏/设置弹窗/菜单浮层/输入框/代码块 6 路独立透明度微调、毛玻璃强度、壁纸/视频背景及色板智能衍生；WebUI 与 DSH Desktop 均可使用。
+DeepSeek Harness 精细化外观自定义插件 —— 不局限于固定预设，支持双模式 6 角色调色、6 路独立组件透明度、组件级毛玻璃、图片/视频背景与色板自动衍生；WebUI 与 DSH Desktop 均可使用。
 
 [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com/zh/p/TQSY114514/dsh-ui-appearance/)
 [![npm version](https://img.shields.io/npm/v/dsh-ui-appearance.svg?style=flat-square&color=cb3837&labelColor=161b22&logo=npm&logoColor=white)](https://www.npmjs.com/package/dsh-ui-appearance)
