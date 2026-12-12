@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEFAULT_DARK_THEME, DEFAULT_LIGHT_THEME, DEFAULT_SETTINGS, type AppearanceSettings } from '../src/appearance-settings.ts'
 import {
-  accentOnInk, APPEARANCE_PRESETS, BACKGROUND_BLUR_MAX, bubbleInk, buildTokenOverrides, composerButtonColors, DARK_PRESETS, GLASS_BLUR_MAX, LIGHT_PRESETS, OVERRIDE_SOURCE, selectionColors,
+  accentOnInk, APPEARANCE_PRESETS, BACKGROUND_BLUR_MAX, bubbleInk, buildTokenOverrides, composerButtonColors, DARK_PRESETS, GLASS_BLUR_MAX, LIGHT_PRESETS, OVERRIDE_SOURCE, primaryButtonInk, selectionColors,
 } from '../src/client/tokens.ts'
 import { contrastRatio } from '../src/client/color.ts'
 
@@ -817,6 +817,48 @@ describe('preset catalog', () => {
     expect(DARK_PRESETS).toHaveLength(6)
     expect(LIGHT_PRESETS.map(p => p.id)).toEqual(['default', 'dawn', 'sky', 'mint', 'sakura', 'clay'])
     expect(DARK_PRESETS.map(p => p.id)).toEqual(['default', 'midnight', 'ocean', 'forest', 'rose', 'monochrome'])
+  })
+})
+
+describe('primaryButtonInk', () => {
+  it('computes contrasting fill and hover inks across stock, text-only, imageDark, and custom accent modes', () => {
+    // Stock: light primary is #0f1115 (light ink) / hover #43454a (light ink);
+    // dark primary is #f9fafb (dark ink) / hover #ebeef2 (dark ink).
+    expect(primaryButtonInk(full())).toEqual({
+      light: { fill: '#fafaf9', hover: '#fafaf9' },
+      dark: { fill: '#0f1115', hover: '#0f1115' },
+    })
+
+    // Text-only customization leaves stock primary fill untouched, so fill ink stays #fafaf9.
+    expect(primaryButtonInk(full({ light: { ...DEFAULT_LIGHT_THEME, text: '#808080' } }))).toEqual({
+      light: { fill: '#fafaf9', hover: '#fafaf9' },
+      dark: { fill: '#0f1115', hover: '#0f1115' },
+    })
+
+    // imageDark without custom light.text flips light mode primary fill & hover to dark tokens (#f9fafb / #ebeef2 -> dark ink).
+    expect(primaryButtonInk(full({ backgroundImage: 'data:image/webp;base64,AAAA', imageDark: true }))).toEqual({
+      light: { fill: '#0f1115', hover: '#0f1115' },
+      dark: { fill: '#0f1115', hover: '#0f1115' },
+    })
+
+    // imageDark with custom light.text keeps light mode primary fill at stock light (#0f1115 -> light ink).
+    expect(primaryButtonInk(full({
+      backgroundImage: 'data:image/webp;base64,AAAA',
+      imageDark: true,
+      light: { ...DEFAULT_LIGHT_THEME, text: '#fafaf9' },
+    }))).toEqual({
+      light: { fill: '#fafaf9', hover: '#fafaf9' },
+      dark: { fill: '#0f1115', hover: '#0f1115' },
+    })
+
+    // Bright light accent (#f5e050) and dark dark-mode accent (#1a1a2e)
+    expect(primaryButtonInk(full({
+      light: { ...DEFAULT_LIGHT_THEME, accent: '#f5e050' },
+      dark: { ...DEFAULT_DARK_THEME, accent: '#1a1a2e' },
+    }))).toEqual({
+      light: { fill: '#0f1115', hover: '#0f1115' },
+      dark: { fill: '#fafaf9', hover: '#fafaf9' },
+    })
   })
 })
 

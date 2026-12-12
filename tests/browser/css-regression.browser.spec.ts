@@ -27,6 +27,7 @@ const STOCK_HOST_CSS = `
   --dsw-alias-brand-primary: #0f1115;
   --dsw-alias-state-business-primary: #4176e6;
   --dsw-alias-button-primary-fill: var(--dsw-alias-brand-primary);
+  --dsw-alias-button-primary-hover: #43454a;
   --dsw-alias-button-info-fill: #4176e6;
   --dsw-specific-sidebar-fill: #f9fafb;
   --dsw-specific-sidebar-nav-item-active-accent: #edf3fe;
@@ -48,6 +49,7 @@ html[data-ds-dark-theme] {
   --dsw-alias-brand-primary: #f9fafb;
   --dsw-alias-state-business-primary: #7aaaff;
   --dsw-alias-button-primary-fill: var(--dsw-alias-brand-primary);
+  --dsw-alias-button-primary-hover: #ebeef2;
   --dsw-alias-button-info-fill: #7aaaff;
   --dsw-specific-sidebar-fill: #1b1b1c;
   --dsw-specific-sidebar-nav-item-active-accent: #2c2c2e;
@@ -140,6 +142,9 @@ button[class*="_info"] {
   background: var(--dsw-alias-label-primary);
   color: var(--dsw-alias-bg-layer-3);
 }
+._2vuxea_pluginCopyBtn:hover {
+  background: var(--dsw-alias-button-primary-hover);
+}
 `
 
 const FIXTURE_HTML = `<!doctype html>
@@ -160,6 +165,10 @@ const FIXTURE_HTML = `<!doctype html>
           <button type="button" class="btn_primary global_primary">确定</button>
           <button type="button" class="btn_info global_info">信息</button>
           <div class="chat_bubble">User message</div>
+          <label class="outside_switch">
+            <input type="checkbox" class="_2vuxea_switchInput" checked />
+            <span class="_2vuxea_switchTrack"><span class="_2vuxea_switchThumb outside_thumb_on"></span></span>
+          </label>
           <div class="lc-root">
             <div class="lc-gran">步骤</div>
             <div class="lc-card">Context</div>
@@ -186,12 +195,12 @@ const FIXTURE_HTML = `<!doctype html>
         <div class="_2vuxea_card _2vuxea_cardOn">
           <span class="_2vuxea_cardSwitchTrack sb_card_track"><span class="_2vuxea_cardSwitchThumb sb_card_thumb"></span></span>
         </div>
-        <div class="_2vuxea_popupDialog">
-          <button type="button" class="_2vuxea_done sb_done">完成</button>
-        </div>
-        <div class="_2vuxea_pluginModal">
-          <button type="button" class="_2vuxea_pluginCopyBtn sb_copy">复制</button>
-        </div>
+      </div>
+      <div role="dialog" aria-modal="true" class="modal_dialog _2vuxea_popupDialog">
+        <button type="button" class="_2vuxea_done sb_done">完成</button>
+      </div>
+      <div role="dialog" aria-modal="true" class="modal_dialog _2vuxea_pluginModal">
+        <button type="button" class="_2vuxea_pluginCopyBtn sb_copy">复制</button>
       </div>
     </div>
     <div class="tip_bubble" data-side="top" data-portal="">Tooltip</div>
@@ -641,22 +650,42 @@ describe('Chromium CSS & contrast regressions', () => {
       expect(contrastRatio(toHex(fg), toHex(bg))).toBeGreaterThanOrEqual(minRatio)
     }
 
-    // 1. Light mode + modalAlpha 0 (exact user screenshot scenario)
+    // 1. Default opaque modalAlpha: 1 in dark mode leaves stock thumb untouched (#353638)
+    await renderFixture(page, applierBundleCode, full({ modalAlpha: 1 }), 'dark')
+    expect(parseRgba((await readStyles(page, '.sb_thumb_on')).backgroundColor)).toEqual({ r: 53, g: 54, b: 56, a: 1 })
+    expect(parseRgba((await readStyles(page, '.sb_card_thumb')).backgroundColor)).toEqual({ r: 53, g: 54, b: 56, a: 1 })
+
+    // 2. Light mode + modalAlpha 0 (exact user screenshot scenario)
     await renderFixture(page, applierBundleCode, full({ modalAlpha: 0 }), 'light')
     await assertOpaqueContrast('.sb_track_on', '.sb_thumb_on')
     await assertOpaqueContrast('.sb_card_track', '.sb_card_thumb')
     expect(parseRgba((await readStyles(page, '.sb_thumb_off')).backgroundColor)).toEqual({ r: 158, g: 163, b: 168, a: 1 })
+    expect(parseRgba((await readStyles(page, '.outside_thumb_on')).backgroundColor)).toEqual({ r: 255, g: 255, b: 255, a: 1 })
     await assertButtonContrast('.sb_done')
     await assertButtonContrast('.sb_copy')
 
-    // 2. Dark mode + modalAlpha 0
+    // 3. Light mode + text-only customization (light.text = '#808080', accent unset) + modalAlpha 0:
+    //    checked switch thumbs must follow track (#0f1115 -> #fafaf9), NOT global label-primary-foreground (#0f1115)
+    await renderFixture(
+      page,
+      applierBundleCode,
+      full({ modalAlpha: 0, light: { ...DEFAULT_SETTINGS.light, text: '#808080' } }),
+      'light',
+    )
+    expect(parseRgba((await readStyles(page, '.sb_thumb_on')).backgroundColor)).toEqual({ r: 250, g: 250, b: 249, a: 1 })
+    expect(parseRgba((await readStyles(page, '.sb_card_thumb')).backgroundColor)).toEqual({ r: 250, g: 250, b: 249, a: 1 })
+    await assertOpaqueContrast('.sb_track_on', '.sb_thumb_on')
+    await assertOpaqueContrast('.sb_card_track', '.sb_card_thumb')
+
+    // 4. Dark mode + modalAlpha 0 (also confirms non-dialog checked switch stays at stock #353638)
     await renderFixture(page, applierBundleCode, full({ modalAlpha: 0 }), 'dark')
     await assertOpaqueContrast('.sb_track_on', '.sb_thumb_on')
     await assertOpaqueContrast('.sb_card_track', '.sb_card_thumb')
+    expect(parseRgba((await readStyles(page, '.outside_thumb_on')).backgroundColor)).toEqual({ r: 53, g: 54, b: 56, a: 1 })
     await assertButtonContrast('.sb_done')
     await assertButtonContrast('.sb_copy')
 
-    // 3. Light mode + custom bright accent (#f5e050) + modalAlpha 0
+    // 5. Light mode + custom bright accent (#f5e050) + modalAlpha 0 (resting + :hover on .sb_copy)
     await renderFixture(
       page,
       applierBundleCode,
@@ -669,8 +698,11 @@ describe('Chromium CSS & contrast regressions', () => {
     await assertOpaqueContrast('.sb_card_track', '.sb_card_thumb')
     expect(parseRgba((await readStyles(page, '.sb_done')).color)).toEqual({ r: 250, g: 250, b: 249, a: 1 })
     await assertButtonContrast('.sb_done')
+    await page.hover('.sb_copy')
+    expect(parseRgba((await readStyles(page, '.sb_copy')).color)).toEqual({ r: 15, g: 17, b: 21, a: 1 })
+    await assertButtonContrast('.sb_copy')
 
-    // 4. Dark mode + custom dark accent (#1a1a2e) + modalAlpha 0
+    // 6. Dark mode + custom dark accent (#1a1a2e) + modalAlpha 0 (resting + :hover on .sb_copy)
     await renderFixture(
       page,
       applierBundleCode,
@@ -683,8 +715,11 @@ describe('Chromium CSS & contrast regressions', () => {
     await assertOpaqueContrast('.sb_card_track', '.sb_card_thumb')
     expect(parseRgba((await readStyles(page, '.sb_done')).color)).toEqual({ r: 15, g: 17, b: 21, a: 1 })
     await assertButtonContrast('.sb_done')
+    await page.hover('.sb_copy')
+    expect(parseRgba((await readStyles(page, '.sb_copy')).color)).toEqual({ r: 250, g: 250, b: 249, a: 1 })
+    await assertButtonContrast('.sb_copy')
 
-    // 5. Light mode + dark wallpaper (imageDark) + modalAlpha 0
+    // 7. Light mode + dark wallpaper (imageDark) + modalAlpha 0
     await renderFixture(
       page,
       applierBundleCode,
@@ -697,13 +732,13 @@ describe('Chromium CSS & contrast regressions', () => {
     await assertOpaqueContrast('.sb_card_track', '.sb_card_thumb')
     await assertButtonContrast('.sb_done')
 
-    // 6. Late-injected dsh-better-sidebar stylesheet after #dsw-appearance-styles cannot hide thumb or label
+    // 8. Late-injected dsh-better-sidebar stylesheet with !important cannot hide thumb or label
     await renderFixture(page, applierBundleCode, full({ modalAlpha: 0 }), 'light')
     await page.addStyleTag({
       content: `
-        ._2vuxea_cardOn ._2vuxea_cardSwitchThumb { background: var(--dsw-alias-bg-layer-3); }
-        ._2vuxea_switchInput:checked + ._2vuxea_switchTrack ._2vuxea_switchThumb { background: var(--dsw-alias-bg-layer-3); }
-        ._2vuxea_done, ._2vuxea_pluginCopyBtn { color: var(--dsw-alias-bg-layer-3); }
+        ._2vuxea_cardOn ._2vuxea_cardSwitchThumb { background: var(--dsw-alias-bg-layer-3) !important; }
+        ._2vuxea_switchInput:checked + ._2vuxea_switchTrack ._2vuxea_switchThumb { background: var(--dsw-alias-bg-layer-3) !important; }
+        ._2vuxea_done, ._2vuxea_pluginCopyBtn { color: var(--dsw-alias-bg-layer-3) !important; }
       `,
     })
     await assertOpaqueContrast('.sb_track_on', '.sb_thumb_on')
@@ -711,10 +746,20 @@ describe('Chromium CSS & contrast regressions', () => {
     await assertButtonContrast('.sb_done')
     await assertButtonContrast('.sb_copy')
 
-    // 7. dispose() restores stock host styles
-    await page.evaluate(() => {
+    // 9. dispose() cleans up gate attribute, variables, and restores stock host styles
+    const disposed = await page.evaluate(() => {
       const win = window as unknown as TestWindow
       win.__activeApplier__?.dispose()
+      return {
+        hasModalAttr: document.documentElement.hasAttribute('data-dsw-translucent-modal'),
+        fillInkLight: document.body.style.getPropertyValue('--dsw-appearance-primary-fill-ink-light'),
+        hoverInkLight: document.body.style.getPropertyValue('--dsw-appearance-primary-hover-ink-light'),
+      }
+    })
+    expect(disposed).toEqual({
+      hasModalAttr: false,
+      fillInkLight: '',
+      hoverInkLight: '',
     })
     const stockThumb = parseRgba((await readStyles(page, '.sb_thumb_on')).backgroundColor)
     const stockDone = await readStyles(page, '.sb_done')

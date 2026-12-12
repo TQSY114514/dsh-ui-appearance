@@ -10,7 +10,7 @@ import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { AppearanceSettings } from '../appearance-settings.ts'
 import { DEFAULT_SETTINGS } from '../appearance-settings.ts'
-import { accentOnInk, buildTokenOverrides, bubbleInk, composerButtonColors, onInk, OVERRIDE_SOURCE, selectionColors } from './tokens.ts'
+import { accentOnInk, buildTokenOverrides, bubbleInk, composerButtonColors, onInk, OVERRIDE_SOURCE, primaryButtonInk, selectionColors } from './tokens.ts'
 import { mixHex, withAlpha } from './color.ts'
 import { getImage } from './image-store.ts'
 import { getVideo } from './video-store.ts'
@@ -43,6 +43,10 @@ const BODY_VARIABLES = [
   '--dsw-appearance-bubble-ink-fg-dark',
   '--dsw-appearance-accent-ink-light',
   '--dsw-appearance-accent-ink-dark',
+  '--dsw-appearance-primary-fill-ink-light',
+  '--dsw-appearance-primary-fill-ink-dark',
+  '--dsw-appearance-primary-hover-ink-light',
+  '--dsw-appearance-primary-hover-ink-dark',
   '--dsw-appearance-composer-primary-fill-light',
   '--dsw-appearance-composer-primary-hover-light',
   '--dsw-appearance-composer-info-fill-light',
@@ -296,17 +300,14 @@ html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-bubble-ink
 /* Scoped on-accent foreground ink: when the user customizes accent, rebind
    --dsw-alias-label-primary-foreground ONLY on controls whose background is
    --dsw-alias-brand-primary / --dsw-alias-button-primary-fill (primary buttons,
-   active feedback chips, checked switches, dsh-better-sidebar checked switch
-   thumbs, onboarding checkboxes, and explicit accent badges), covering both
-   #root and body-level portals while leaving neutral label-primary consumers
-   (QuestionComposer checkboxes, step indicators, danger buttons) paired with
-   global text. */
+   active feedback chips, checked switches, onboarding checkboxes, and
+   explicit accent badges), covering both #root and body-level portals while
+   leaving neutral label-primary consumers (QuestionComposer checkboxes,
+   step indicators, danger buttons) paired with global text. */
 html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-accent-ink-light]:not([data-ds-dark-theme]):not([data-theme="dark"]) :is(
   button:is([class*="_primary"]:not([class*="danger" i]), [class*="_info"], [class*="_chipActive"]),
   a[class*="_primary"],
   [role="switch"][aria-checked="true"],
-  [class*="_cardOn"] [class*="_cardSwitchThumb"],
-  input:checked + [class*="_switchTrack"] [class*="_switchThumb"],
   input:checked + [class*="_indicator"],
   [data-dsw-accent-surface]
 ) {
@@ -316,8 +317,6 @@ html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-accent-ink
   button:is([class*="_primary"]:not([class*="danger" i]), [class*="_info"], [class*="_chipActive"]),
   a[class*="_primary"],
   [role="switch"][aria-checked="true"],
-  [class*="_cardOn"] [class*="_cardSwitchThumb"],
-  input:checked + [class*="_switchTrack"] [class*="_switchThumb"],
   input:checked + [class*="_indicator"],
   [data-dsw-accent-surface]
 ),
@@ -325,8 +324,6 @@ html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-accent-ink
   button:is([class*="_primary"]:not([class*="danger" i]), [class*="_info"], [class*="_chipActive"]),
   a[class*="_primary"],
   [role="switch"][aria-checked="true"],
-  [class*="_cardOn"] [class*="_cardSwitchThumb"],
-  input:checked + [class*="_switchTrack"] [class*="_switchThumb"],
   input:checked + [class*="_indicator"],
   [data-dsw-accent-surface]
 ) {
@@ -342,24 +339,49 @@ html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-accent-ink
 :is(#root, body) [data-tone='solid'] {
   color: var(--dsw-alias-label-primary-inverted) !important;
 }
-/* dsh-better-sidebar checked switch thumbs & solid buttons:
+/* dsh-better-sidebar (verified on 0.30.1 / 0.33.0) checked switch thumbs & solid buttons:
    dsh-better-sidebar pairs opaque --dsw-alias-button-primary-fill switch
    tracks and --dsw-alias-label-primary buttons (.done / .pluginCopyBtn)
    with --dsw-alias-bg-layer-3 for the thumb/text. Because bg-layer-3 is a
    surface token baked with modalAlpha inside settings dialogs (turning
    transparent at modalAlpha: 0), checked switch thumbs vanish into solid
-   pills and solid button labels disappear. Bind checked thumbs to
-   --dsw-alias-label-primary-foreground (which tracks stock, imageDark, and
-   scoped custom accent ink) and solid button labels to
-   --dsw-alias-label-primary-inverted. */
-:is(#root, body) [class*="_cardOn"] [class*="_cardSwitchThumb"],
-:is(#root, body) input:checked + [class*="_switchTrack"] [class*="_switchThumb"] {
-  background: var(--dsw-alias-label-primary-foreground) !important;
+   pills and solid button labels disappear.
+   - Gate all rules behind html[data-dsw-translucent-modal] (modalAlpha < 1) and
+     scope switch thumbs inside dialog containers so stock opaque mode and
+     external switches remain untouched.
+   - Bind checked switch thumbs to --dsw-appearance-primary-fill-ink-{light,dark}
+     (computed directly from the effective track color, avoiding regressions when
+     only text is customized and global label-primary-foreground shifts).
+   - Bind resting solid button labels to --dsw-alias-label-primary-inverted, and
+     .pluginCopyBtn:hover (whose fill switches to --dsw-alias-button-primary-hover)
+     to --dsw-appearance-primary-hover-ink-{light,dark}.
+   - High attribute/class specificity + !important beats late-injected sheets. */
+html[data-dsw-translucent-modal]:not([data-ds-dark-theme]):not([data-theme="dark"]) body:not([data-ds-dark-theme]):not([data-theme="dark"]) :is([role="dialog"], [aria-modal="true"], [data-shortcut-modal="settings"]) :is(
+  [class*="_cardOn"] [class*="_cardSwitchThumb"],
+  input:checked + [class*="_switchTrack"] [class*="_switchThumb"]
+) {
+  background: var(--dsw-appearance-primary-fill-ink-light) !important;
 }
-:is(#root, body) [class*="_popupDialog"] button:is([class$="_done"], [class*="_done "], [class*="_done_"]),
-:is(#root, body) [class*="_pluginModal"] button:is([class$="_done"], [class*="_done "], [class*="_done_"]),
-:is(#root, body) button[class*="_pluginCopyBtn"] {
+html[data-dsw-translucent-modal]:is([data-ds-dark-theme], [data-theme="dark"]) :is([role="dialog"], [aria-modal="true"], [data-shortcut-modal="settings"]) :is(
+  [class*="_cardOn"] [class*="_cardSwitchThumb"],
+  input:checked + [class*="_switchTrack"] [class*="_switchThumb"]
+),
+html[data-dsw-translucent-modal] body:is([data-ds-dark-theme], [data-theme="dark"]) :is([role="dialog"], [aria-modal="true"], [data-shortcut-modal="settings"]) :is(
+  [class*="_cardOn"] [class*="_cardSwitchThumb"],
+  input:checked + [class*="_switchTrack"] [class*="_switchThumb"]
+) {
+  background: var(--dsw-appearance-primary-fill-ink-dark) !important;
+}
+html[data-dsw-translucent-modal] :is([class*="_popupDialog"], [class*="_pluginModal"]) button:is([class$="_done"], [class*="_done "], [class*="_done_"]),
+html[data-dsw-translucent-modal] :is([class*="_popupDialog"], [class*="_pluginModal"]) button[class*="_pluginCopyBtn"] {
   color: var(--dsw-alias-label-primary-inverted) !important;
+}
+html[data-dsw-translucent-modal]:not([data-ds-dark-theme]):not([data-theme="dark"]) body:not([data-ds-dark-theme]):not([data-theme="dark"]) [class*="_pluginModal"] button[class*="_pluginCopyBtn"]:hover {
+  color: var(--dsw-appearance-primary-hover-ink-light) !important;
+}
+html[data-dsw-translucent-modal]:is([data-ds-dark-theme], [data-theme="dark"]) [class*="_pluginModal"] button[class*="_pluginCopyBtn"]:hover,
+html[data-dsw-translucent-modal] body:is([data-ds-dark-theme], [data-theme="dark"]) [class*="_pluginModal"] button[class*="_pluginCopyBtn"]:hover {
+  color: var(--dsw-appearance-primary-hover-ink-dark) !important;
 }
 /* Deliverables & changed-files cards (translucency support):
    DSH hardcodes --changes-fill / --deliverable-fill to static opaque neutrals
@@ -706,7 +728,14 @@ export class AppearanceApplier {
     body.style.setProperty('--dsw-appearance-scrim', String(value.scrim))
 
     // Modals & Settings Dialog (Issue #37: independent modalAlpha):
-    const modalAlpha = typeof value.modalAlpha === 'number' ? value.modalAlpha : 1
+    const modalAlpha = typeof value.modalAlpha === 'number' && Number.isFinite(value.modalAlpha)
+      ? Math.min(1, Math.max(0, value.modalAlpha))
+      : 1
+    if (modalAlpha < 1) {
+      document.documentElement.setAttribute('data-dsw-translucent-modal', '')
+    } else {
+      document.documentElement.removeAttribute('data-dsw-translucent-modal')
+    }
     const resolvedPanel = resolveRole('panel')
     const panelLight = resolvedPanel.light
     const panelDark = resolvedPanel.dark
@@ -791,6 +820,13 @@ export class AppearanceApplier {
     const accentInk = accentOnInk(value)
     this.applyAccentInk('light', accentInk.light)
     this.applyAccentInk('dark', accentInk.dark)
+    // Contrasting ink for primary button fill & hover surfaces (used by
+    // dsh-better-sidebar checked switch thumbs and .pluginCopyBtn:hover).
+    const primaryInk = primaryButtonInk(value)
+    body.style.setProperty('--dsw-appearance-primary-fill-ink-light', primaryInk.light.fill)
+    body.style.setProperty('--dsw-appearance-primary-fill-ink-dark', primaryInk.dark.fill)
+    body.style.setProperty('--dsw-appearance-primary-hover-ink-light', primaryInk.light.hover)
+    body.style.setProperty('--dsw-appearance-primary-hover-ink-dark', primaryInk.dark.hover)
     // Scoped translucent composer button tokens when inputAlpha < 1.
     this.applyComposerButtons(value)
     // A background video (IndexedDB record key) replaces the image layer;
@@ -1021,5 +1057,6 @@ export class AppearanceApplier {
     // background resumes after the plugin is unloaded.
     document.documentElement.removeAttribute('data-dsw-has-bg')
     document.documentElement.removeAttribute('data-dsw-translucent-surface')
+    document.documentElement.removeAttribute('data-dsw-translucent-modal')
   }
 }
