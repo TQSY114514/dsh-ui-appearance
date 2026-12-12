@@ -2,6 +2,20 @@
 
 本插件的版本演进记录。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.1.33] - 2026-12-12
+
+### Fixed
+
+- **兼容 `dsh-better-sidebar` 低弹窗不透明度下开启态开关圆点与实心按钮文字隐身问题（[#61](https://github.com/TQSY114514/dsh-ui-appearance/pull/61)）**：
+  - `dsh-better-sidebar`（已验证 `0.30.1` / `0.33.0`）将不透明开关轨道（`--dsw-alias-button-primary-fill`）与实心按钮（`.done` / `.pluginCopyBtn`，`--dsw-alias-label-primary`）搭配了按 `modalAlpha` 透明化的表面 token `--dsw-alias-bg-layer-3` 作为圆点底色与按钮文字色，导致低/零 `modalAlpha` 下开关圆点与按钮文字消失；
+  - 在 `tokens.ts` 中新增 `primaryButtonInk()`（与 `composerButtonColors()` 共享主按钮底色解析逻辑），按当前模式实际 `--dsw-alias-button-primary-fill` / `--dsw-alias-button-primary-hover`（覆盖默认、`imageDark` 翻转与自定义强调色）计算对比前景，避免仅自定义文字色时圆点与轨道同色；
+  - 在 `applier.ts` 中新增 `html[data-dsw-translucent-modal]` 门控（仅 `modalAlpha < 1` 生效，`dispose()` 时清理），将开启态卡片/行开关圆点限定在弹窗容器内并绑定 `--dsw-appearance-primary-fill-ink-{light,dark}`，实心按钮静止态绑定 `--dsw-alias-label-primary-inverted`、`.pluginCopyBtn:hover` 绑定 `--dsw-appearance-primary-hover-ink-{light,dark}`，默认不透明模式与弹窗外控件保持原貌，并补齐单测与 Chromium 回归用例。
+
+### Chore
+
+- **依赖升级与静态检查门禁加固（[#59](https://github.com/TQSY114514/dsh-ui-appearance/pull/59)）**：
+  - 升级 `@biomejs/biome` 至 `2.6.9`（同步 `biome.json` `$schema`），`pnpm lint` 启用 `--error-on-warnings` 零警告门禁；完善 `AGENTS.md` 评审门禁并精简 README 副标题文案。
+
 ## [0.1.32] - 2026-11-28
 
 ### Fixed
