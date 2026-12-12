@@ -11,9 +11,8 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": [],
     "allowImportingTsExtensions": true,
-    "baseUrl": ".",
     "paths": {
-      "@deepseek-ai/*": ["types/peers.d.ts"]
+      "@deepseek-ai/*": ["./types/peers.d.ts"]
     }
   },
   "include": ["src", "tests", "types"]
