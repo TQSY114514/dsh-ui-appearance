@@ -199,6 +199,51 @@ function isLightInkFlippedToDark(settings: AppearanceSettings): boolean {
   return hasBackgroundMedia(settings) && settings.imageDark && resolveRolePair(settings, 'text').light === ''
 }
 
+function resolvePrimaryButtonBase(
+  settings: AppearanceSettings,
+  mode: 'light' | 'dark',
+): { fill: string; hover: string } {
+  const accentRole = resolveRolePair(settings, 'accent')
+  const flipLight = isLightInkFlippedToDark(settings)
+  const raw = accentRole[mode]
+  const hasCustom = isHexColor(raw)
+  const effectiveMode = mode === 'light' && flipLight ? 'dark' : mode
+  const mixBase = mode === 'light' ? LIGHT_BASE : DARK_BASE
+  const fill = hasCustom ? raw : (effectiveMode === 'light' ? STOCK_BRAND_LIGHT : STOCK_BRAND_DARK)
+  const hover = hasCustom
+    ? mixHex(raw, mixBase, 0.22)
+    : DEFAULT_SURFACE_COLORS['--dsw-alias-button-primary-hover'][effectiveMode]
+  return { fill, hover }
+}
+
+/** Per-mode contrasting foreground ink for primary button fill & hover surfaces. */
+export interface PrimaryButtonInk {
+  fill: string
+  hover: string
+}
+
+/**
+ * Compute per-mode contrasting foreground ink for `--dsw-alias-button-primary-fill`
+ * and `--dsw-alias-button-primary-hover` directly from the effective track/button
+ * color (accounting for custom accents and `imageDark` flipping) rather than
+ * global `--dsw-alias-label-primary-foreground`, which tracks `text` customization.
+ * @param settings - current appearance settings.
+ * @returns per-mode fill and hover contrast inks.
+ */
+export function primaryButtonInk(settings: AppearanceSettings): { light: PrimaryButtonInk; dark: PrimaryButtonInk } {
+  const forMode = (mode: 'light' | 'dark'): PrimaryButtonInk => {
+    const base = resolvePrimaryButtonBase(settings, mode)
+    return {
+      fill: onInk(base.fill),
+      hover: onInk(base.hover),
+    }
+  }
+  return {
+    light: forMode('light'),
+    dark: forMode('dark'),
+  }
+}
+
 /**
  * Compute per-mode `inputAlpha`-baked button tokens scoped to the composer
  * card so lowering `inputAlpha` softens the send/stop buttons without turning
@@ -219,10 +264,7 @@ export function composerButtonColors(settings: AppearanceSettings): ComposerButt
     const hasCustom = isHexColor(raw)
     const effectiveMode = mode === 'light' && flipLight ? 'dark' : mode
     const mixBase = mode === 'light' ? LIGHT_BASE : DARK_BASE
-    const primaryBase = hasCustom ? raw : (effectiveMode === 'light' ? STOCK_BRAND_LIGHT : STOCK_BRAND_DARK)
-    const primaryHoverBase = hasCustom
-      ? mixHex(raw, mixBase, 0.22)
-      : DEFAULT_SURFACE_COLORS['--dsw-alias-button-primary-hover'][effectiveMode]
+    const { fill: primaryBase, hover: primaryHoverBase } = resolvePrimaryButtonBase(settings, mode)
     const infoBase = hasCustom ? raw : (effectiveMode === 'light' ? STOCK_INFO_LIGHT : STOCK_INFO_DARK)
     const infoHoverBase = hasCustom
       ? mixHex(raw, mixBase, 0.15)

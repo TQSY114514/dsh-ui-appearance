@@ -913,5 +913,145 @@ describe('AppearanceApplier', () => {
     expect(css).toContain('--lc-control-track: var(--dsw-alias-bg-layer-2);')
     applier.dispose()
   })
+
+  it('gates dsh-better-sidebar compat on translucent modals, scopes to dialogs, and sets primary fill/hover ink variables', () => {
+    const { ctx } = fakeCtx()
+    const applier = new AppearanceApplier(ctx)
+    const css = document.getElementById(STYLE_ID)?.textContent ?? ''
+    const html = document.documentElement
+    const body = document.body
+
+    expect(css).toContain('background: var(--dsw-appearance-primary-fill-ink-light) !important;')
+    expect(css).toContain('background: var(--dsw-appearance-primary-fill-ink-dark) !important;')
+    expect(css).toContain('color: var(--dsw-alias-label-primary-inverted) !important;')
+    expect(css).toContain('color: var(--dsw-appearance-primary-hover-ink-light) !important;')
+    expect(css).toContain('color: var(--dsw-appearance-primary-hover-ink-dark) !important;')
+
+    // Default modalAlpha (1): data-dsw-translucent-modal stays unset
+    applier.apply(full({ modalAlpha: 1 }))
+    expect(html.hasAttribute('data-dsw-translucent-modal')).toBe(false)
+
+    // Translucent modal + custom accents: gate attribute and all 4 ink variables are written
+    applier.apply(full({
+      modalAlpha: 0.5,
+      light: { ...DEFAULT_SETTINGS.light, accent: '#f5e050' },
+      dark: { ...DEFAULT_SETTINGS.dark, accent: '#1a1a2e' },
+    }))
+    expect(html.hasAttribute('data-dsw-translucent-modal')).toBe(true)
+    expect(body.style.getPropertyValue('--dsw-appearance-primary-fill-ink-light')).toBe('#0f1115')
+    expect(body.style.getPropertyValue('--dsw-appearance-primary-hover-ink-light')).toBe('#0f1115')
+    expect(body.style.getPropertyValue('--dsw-appearance-primary-fill-ink-dark')).toBe('#fafaf9')
+    expect(body.style.getPropertyValue('--dsw-appearance-primary-hover-ink-dark')).toBe('#fafaf9')
+
+    const makeRowSwitch = (checked: boolean) => {
+      const label = document.createElement('label')
+      const input = document.createElement('input')
+      input.type = 'checkbox'
+      input.checked = checked
+      const track = document.createElement('span')
+      track.className = '_86iLZG_switchTrack'
+      const thumb = document.createElement('span')
+      thumb.className = '_86iLZG_switchThumb'
+      track.append(thumb)
+      label.append(input, track)
+      return { label, thumb }
+    }
+
+    const portal = document.createElement('div')
+    portal.setAttribute('role', 'dialog')
+    const rowOn = makeRowSwitch(true)
+    const rowOff = makeRowSwitch(false)
+
+    const cardOn = document.createElement('div')
+    cardOn.className = '_2vuxea_card _2vuxea_cardOn'
+    const cardThumbOn = document.createElement('span')
+    cardThumbOn.className = '_2vuxea_cardSwitchThumb'
+    cardOn.append(cardThumbOn)
+
+    const cardOff = document.createElement('div')
+    cardOff.className = '_2vuxea_card'
+    const cardThumbOff = document.createElement('span')
+    cardThumbOff.className = '_2vuxea_cardSwitchThumb'
+    cardOff.append(cardThumbOff)
+
+    // Direct Modal root classes matching real dsh-better-sidebar DOM
+    const popupDialog = document.createElement('div')
+    popupDialog.setAttribute('role', 'dialog')
+    popupDialog.className = 'modal_dialog _2vuxea_popupDialog'
+    const popupDone = document.createElement('button')
+    popupDone.type = 'button'
+    popupDone.className = '_2vuxea_done'
+    popupDialog.append(popupDone)
+
+    // Nested _pluginModal and direct _pluginCopyBtn
+    const pluginModal = document.createElement('div')
+    pluginModal.setAttribute('role', 'dialog')
+    pluginModal.className = 'modal_dialog _2vuxea_pluginModal'
+    const pluginDone = document.createElement('button')
+    pluginDone.type = 'button'
+    pluginDone.className = '_2vuxea_done'
+    const copyBtn = document.createElement('button')
+    copyBtn.type = 'button'
+    copyBtn.className = '_2vuxea_pluginCopyBtn'
+    pluginModal.append(pluginDone, copyBtn)
+
+    // Checked switch outside any dialog and unrelated _other_done
+    const outsideSwitch = makeRowSwitch(true)
+    const unrelatedDone = document.createElement('button')
+    unrelatedDone.type = 'button'
+    unrelatedDone.className = '_other_done'
+
+    portal.append(rowOn.label, rowOff.label, cardOn, cardOff)
+    body.append(portal, popupDialog, pluginModal, outsideSwitch.label, unrelatedDone)
+
+    try {
+      const thumbLightSelector = 'html[data-dsw-translucent-modal]:not([data-ds-dark-theme]):not([data-theme="dark"]) body:not([data-ds-dark-theme]):not([data-theme="dark"]) :is([role="dialog"], [aria-modal="true"], [data-shortcut-modal="settings"]) :is([class*="_cardOn"] [class*="_cardSwitchThumb"], input:checked + [class*="_switchTrack"] [class*="_switchThumb"])'
+      const thumbDarkSelector = 'html[data-dsw-translucent-modal]:is([data-ds-dark-theme], [data-theme="dark"]) :is([role="dialog"], [aria-modal="true"], [data-shortcut-modal="settings"]) :is([class*="_cardOn"] [class*="_cardSwitchThumb"], input:checked + [class*="_switchTrack"] [class*="_switchThumb"]), html[data-dsw-translucent-modal] body:is([data-ds-dark-theme], [data-theme="dark"]) :is([role="dialog"], [aria-modal="true"], [data-shortcut-modal="settings"]) :is([class*="_cardOn"] [class*="_cardSwitchThumb"], input:checked + [class*="_switchTrack"] [class*="_switchThumb"])'
+      const solidBtnSelector = 'html[data-dsw-translucent-modal] :is([class*="_popupDialog"], [class*="_pluginModal"]) :is(button:is([class$="_done"], [class*="_done "], [class*="_done_"]), button[class*="_pluginCopyBtn"])'
+
+      expect(rowOn.thumb.matches(thumbLightSelector)).toBe(true)
+      expect(cardThumbOn.matches(thumbLightSelector)).toBe(true)
+      expect(rowOff.thumb.matches(thumbLightSelector)).toBe(false)
+      expect(cardThumbOff.matches(thumbLightSelector)).toBe(false)
+      expect(outsideSwitch.thumb.matches(thumbLightSelector)).toBe(false)
+      expect(rowOn.thumb.matches(thumbDarkSelector)).toBe(false)
+
+      // Dark mode marked on <html> flips cleanly from light rule to dark rule
+      html.setAttribute('data-ds-dark-theme', '')
+      expect(rowOn.thumb.matches(thumbLightSelector)).toBe(false)
+      expect(rowOn.thumb.matches(thumbDarkSelector)).toBe(true)
+      expect(cardThumbOn.matches(thumbDarkSelector)).toBe(true)
+      expect(outsideSwitch.thumb.matches(thumbDarkSelector)).toBe(false)
+      html.removeAttribute('data-ds-dark-theme')
+
+      expect(popupDone.matches(solidBtnSelector)).toBe(true)
+      expect(pluginDone.matches(solidBtnSelector)).toBe(true)
+      expect(copyBtn.matches(solidBtnSelector)).toBe(true)
+      expect(unrelatedDone.matches(solidBtnSelector)).toBe(false)
+
+      // Returning modalAlpha to 1 clears gate attribute and stops matching
+      applier.apply(full({ modalAlpha: 1 }))
+      expect(html.hasAttribute('data-dsw-translucent-modal')).toBe(false)
+      expect(rowOn.thumb.matches(thumbLightSelector)).toBe(false)
+      expect(popupDone.matches(solidBtnSelector)).toBe(false)
+
+      // dispose() cleans up attribute and all 4 primary ink variables
+      applier.apply(full({ modalAlpha: 0.4 }))
+      applier.dispose()
+      expect(html.hasAttribute('data-dsw-translucent-modal')).toBe(false)
+      expect(body.style.getPropertyValue('--dsw-appearance-primary-fill-ink-light')).toBe('')
+      expect(body.style.getPropertyValue('--dsw-appearance-primary-hover-ink-light')).toBe('')
+      expect(body.style.getPropertyValue('--dsw-appearance-primary-fill-ink-dark')).toBe('')
+      expect(body.style.getPropertyValue('--dsw-appearance-primary-hover-ink-dark')).toBe('')
+    } finally {
+      html.removeAttribute('data-ds-dark-theme')
+      portal.remove()
+      popupDialog.remove()
+      pluginModal.remove()
+      outsideSwitch.label.remove()
+      unrelatedDone.remove()
+      applier.dispose()
+    }
+  })
 })
 
