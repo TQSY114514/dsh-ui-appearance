@@ -6,7 +6,7 @@ dsh-ui-appearance 的项目宪法。动手前先读。
 
 DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频背景、毛玻璃与半透明、背景氛围，
 全部实时预览、自动持久化。**零核心代码改动**——完全通过官方插件机制实现
-（`ctx.theme.overrideTokens()` 主题扩展点 + `settings.general.item` 插槽），卸载后界面完整恢复默认。
+（`ctx.theme.overrideTokens()` 主题扩展点 + `settings.section`（兼容旧宿主 `settings.general.item` 回退）插槽），卸载后界面完整恢复默认。
 
 ## Start
 
@@ -35,7 +35,7 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
 
 ## Hard rules
 
-- **零核心改动**：只通过官方扩展点（`overrideTokens` / 设置插槽）实现，禁止 patch dsh 本体逻辑。
+- **零核心改动**：只通过官方扩展点（`overrideTokens` / `settings.section`（兼容旧宿主 `settings.general.item` 回退）设置插槽）实现，禁止 patch dsh 本体逻辑。
   `cordis.patch.yml` 只做声明性接入，不做业务改动。
 - **卸载必须可逆**：任何设置改动用完要能还原默认；持久化键与 CSS 变量不能污染宿主全局。
 - **`lib/` 是产物，不手改**：源码在 `src/`，编译输出 `lib/` 由构建生成；新导出必须同步补 `.d.ts`。

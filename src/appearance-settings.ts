@@ -207,10 +207,20 @@ export function sanitizeModeTheme(raw: unknown, fallback: ModeThemeSettings = DE
  * Legacy persisted `1`/`0` booleans (older checkbox writes) are coerced to
  * real booleans so existing users keep their settings.
  * @param raw - the parsed localStorage section, or any foreign value.
+ * @param fallback - optional fallback values for `enabled` / `lowPowerMode` when omitted in `raw`.
  * @returns a complete, schema-valid settings section.
  */
-export function sanitizeSettings(raw: unknown): AppearanceSettings {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ...DEFAULT_SETTINGS }
+export function sanitizeSettings(
+  raw: unknown,
+  fallback?: Partial<Pick<AppearanceSettings, 'enabled' | 'lowPowerMode'>>,
+): AppearanceSettings {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return {
+      ...DEFAULT_SETTINGS,
+      light: { ...DEFAULT_LIGHT_THEME },
+      dark: { ...DEFAULT_DARK_THEME },
+    }
+  }
   const source = raw as Record<string, unknown>
   const result: AppearanceSettings = {
     ...DEFAULT_SETTINGS,
@@ -304,10 +314,19 @@ export function sanitizeSettings(raw: unknown): AppearanceSettings {
     else if (value === 0) result[field] = false
     else if (value === 1) result[field] = true
   }
+  if (source.enabled === undefined && typeof fallback?.enabled === 'boolean') {
+    result.enabled = fallback.enabled
+  }
 
   const lowPowerMode = source.lowPowerMode
   if (typeof lowPowerMode === 'string' && LOW_POWER_MODES.includes(lowPowerMode as LowPowerMode)) {
     result.lowPowerMode = lowPowerMode as LowPowerMode
+  } else if (
+    lowPowerMode === undefined
+    && typeof fallback?.lowPowerMode === 'string'
+    && LOW_POWER_MODES.includes(fallback.lowPowerMode)
+  ) {
+    result.lowPowerMode = fallback.lowPowerMode
   } else {
     result.lowPowerMode = 'auto'
   }

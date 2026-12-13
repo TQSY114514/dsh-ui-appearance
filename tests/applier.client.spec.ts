@@ -12,15 +12,37 @@ beforeAll(() => {
   HTMLMediaElement.prototype.pause = vi.fn()
 })
 
-// Controllable video-store: only the in-flight-dispose test drives a real
-// pending load; every other test never reaches getVideo (empty key short-circuits).
+// Controllable video/image stores: existing tests resolve the latest load via
+// `videoMock.resolveLoad`; concurrency tests resolve individual entries in `pending`.
 const videoMock = vi.hoisted(() => ({
   getVideo: vi.fn<(key: string) => Promise<Blob | undefined>>(),
   resolveLoad: undefined as ((value: Blob | undefined) => void) | undefined,
+  pending: [] as Array<{
+    key: string
+    resolve: (value: Blob | undefined) => void
+    reject: (reason?: unknown) => void
+  }>,
 }))
 vi.mock('../src/client/video-store.ts', () => ({
-  getVideo: (_key: string): Promise<Blob | undefined> =>
-    new Promise(resolve => { videoMock.resolveLoad = resolve }),
+  getVideo: (key: string): Promise<Blob | undefined> =>
+    new Promise((resolve, reject) => {
+      videoMock.resolveLoad = resolve
+      videoMock.pending.push({ key, resolve, reject })
+    }),
+}))
+
+const imageMock = vi.hoisted(() => ({
+  pending: [] as Array<{
+    key: string
+    resolve: (value: Blob | undefined) => void
+    reject: (reason?: unknown) => void
+  }>,
+}))
+vi.mock('../src/client/image-store.ts', () => ({
+  getImage: (key: string): Promise<Blob | undefined> =>
+    new Promise((resolve, reject) => {
+      imageMock.pending.push({ key, resolve, reject })
+    }),
 }))
 
 afterEach(() => {
@@ -28,6 +50,8 @@ afterEach(() => {
   document.body.querySelectorAll(`#${BG_LAYER_ID}`).forEach(node => { node.remove() })
   vi.restoreAllMocks()
   videoMock.resolveLoad = undefined
+  videoMock.pending.length = 0
+  imageMock.pending.length = 0
 })
 
 /** Minimal ctx.theme double: records override layers and hands out disposers. */
@@ -1181,17 +1205,26 @@ describe('AppearanceApplier', () => {
       expect(document.documentElement.hasAttribute('data-dsw-translucent-surface')).toBe(true)
       expect(overrideTokens).toHaveBeenCalledTimes(1)
 
-      // Loading a new video while lowPowerMode is 'on' avoids autoplay and pauses on loadeddata
+      // Loading a new video while lowPowerMode is 'on' uses preload='metadata', avoids autoplay, and pauses on loadedmetadata/loadeddata
       pauseMock.mockClear()
       applier.apply({ ...base, lowPowerMode: 'on', backgroundVideo: 'vid-low-power-2' })
       videoMock.resolveLoad!(new Blob(['v2'], { type: 'video/mp4' }))
       await new Promise(resolve => { setTimeout(resolve, 0) })
       const videoEl = document.getElementById(BG_LAYER_ID)?.querySelector('video')
       expect(videoEl?.autoplay).toBe(false)
-      expect(videoEl?.preload).toBe('auto')
+      expect(videoEl?.preload).toBe('metadata')
       expect(playMock).not.toHaveBeenCalled()
+      videoEl?.onloadedmetadata?.(new Event('loadedmetadata'))
+      expect(pauseMock).toHaveBeenCalledTimes(1)
       videoEl?.onloadeddata?.(new Event('loadeddata'))
-      expect(pauseMock).toHaveBeenCalled()
+      expect(pauseMock).toHaveBeenCalledTimes(2)
+
+      // Resuming lowPowerMode restores preload='auto' and plays
+      playMock.mockClear()
+      applier.apply({ ...base, lowPowerMode: 'off', backgroundVideo: 'vid-low-power-2' })
+      expect(videoEl?.preload).toBe('auto')
+      expect(videoEl?.autoplay).toBe(true)
+      expect(playMock).toHaveBeenCalledTimes(1)
     } finally {
       applier.dispose()
     }
@@ -1318,7 +1351,7 @@ describe('AppearanceApplier', () => {
     }
   })
 
-  it('visibilitychange pauses and resumes video, and dispose() removes listeners so post-dispose events are no-ops', async () => {
+  it('visibilitychange pauses and resumes video on active element while preserving currentTime, and dispose() cleans up listeners', async () => {
     const playMock = HTMLMediaElement.prototype.play as ReturnType<typeof vi.fn>
     const pauseMock = HTMLMediaElement.prototype.pause as ReturnType<typeof vi.fn>
     playMock.mockClear()
@@ -1364,17 +1397,26 @@ describe('AppearanceApplier', () => {
       videoMock.resolveLoad!(new Blob(['v'], { type: 'video/mp4' }))
       await new Promise(resolve => { setTimeout(resolve, 0) })
 
+      const activeVideo = document.getElementById(BG_LAYER_ID)?.querySelector('video')
+      expect(activeVideo).not.toBeNull()
+      activeVideo!.currentTime = 12.5
+
       playMock.mockClear()
       pauseMock.mockClear()
 
       isHidden = true
       document.dispatchEvent(new Event('visibilitychange'))
       expect(pauseMock).toHaveBeenCalledTimes(1)
+      expect(pauseMock.mock.contexts[0]).toBe(activeVideo)
       expect(playMock).not.toHaveBeenCalled()
+      // Tab visibility pause must NOT reset playback position
+      expect(activeVideo!.currentTime).toBe(12.5)
 
       isHidden = false
       document.dispatchEvent(new Event('visibilitychange'))
       expect(playMock).toHaveBeenCalledTimes(1)
+      expect(playMock.mock.contexts[0]).toBe(activeVideo)
+      expect(activeVideo!.currentTime).toBe(12.5)
 
       applier.dispose()
       expect(mqls.get('(prefers-reduced-motion: reduce)')?.removeEventListener).toHaveBeenCalledTimes(1)
@@ -1402,6 +1444,166 @@ describe('AppearanceApplier', () => {
         writable: true,
         value: prevMatchMedia,
       })
+    }
+  })
+
+  it('low-power mode seeks video.currentTime back to 0 when entered after playback progressed', async () => {
+    const pauseMock = HTMLMediaElement.prototype.pause as ReturnType<typeof vi.fn>
+    pauseMock.mockClear()
+
+    const { ctx } = fakeCtx()
+    const applier = new AppearanceApplier(ctx)
+    try {
+      applier.apply(full({
+        lowPowerMode: 'off',
+        backgroundVideo: 'vid-seek-reset',
+      }))
+      videoMock.resolveLoad!(new Blob(['v'], { type: 'video/mp4' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+
+      const activeVideo = document.getElementById(BG_LAYER_ID)?.querySelector('video')
+      expect(activeVideo).not.toBeNull()
+      activeVideo!.currentTime = 9.25
+
+      pauseMock.mockClear()
+      applier.apply(full({
+        lowPowerMode: 'on',
+        backgroundVideo: 'vid-seek-reset',
+      }))
+
+      expect(pauseMock).toHaveBeenCalledTimes(1)
+      expect(activeVideo!.autoplay).toBe(false)
+      expect(activeVideo!.preload).toBe('metadata')
+      expect(activeVideo!.currentTime).toBe(0)
+    } finally {
+      applier.dispose()
+    }
+  })
+
+  it('ignores stale getVideo resolutions after a newer video key is selected without clobbering data-video or src', async () => {
+    const createUrlMock = vi.mocked(URL.createObjectURL)
+    createUrlMock.mockClear()
+    let seq = 0
+    createUrlMock.mockImplementation(() => `blob:stale-test-${++seq}`)
+
+    const { ctx } = fakeCtx()
+    const applier = new AppearanceApplier(ctx)
+    const layer = document.getElementById(BG_LAYER_ID)!
+    try {
+      // 1. Stale request #1 resolves AFTER newer request #2 has already settled
+      applier.apply(full({ backgroundVideo: 'vid-old' }))
+      applier.apply(full({ backgroundVideo: 'vid-new' }))
+      expect(videoMock.pending).toHaveLength(2)
+
+      // Settle newer video first
+      videoMock.pending[1]!.resolve(new Blob(['new'], { type: 'video/mp4' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+      expect(layer.hasAttribute('data-video')).toBe(true)
+      const videoEl = layer.querySelector('video')
+      expect(videoEl?.src).toBe('blob:stale-test-1')
+
+      // Now stale request resolves with undefined:
+      // must not clear data-video, overwrite src, or reset videoKey.
+      videoMock.pending[0]!.resolve(undefined)
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+      expect(layer.hasAttribute('data-video')).toBe(true)
+      expect(layer.querySelector('video')).toBe(videoEl)
+      expect(videoEl?.src).toBe('blob:stale-test-1')
+
+      // Re-applying same 'vid-new' must reuse the existing video element without re-reading IDB
+      applier.apply(full({ backgroundVideo: 'vid-new', scrim: 0.2 }))
+      expect(videoMock.pending).toHaveLength(2)
+
+      // 2. Stale request #3 resolves BEFORE newer request #4 settles (with a Blob): must NOT create a Blob URL or cancel #4
+      applier.apply(full({ backgroundVideo: 'vid-third' }))
+      applier.apply(full({ backgroundVideo: 'vid-fourth' }))
+      expect(videoMock.pending).toHaveLength(4)
+
+      videoMock.pending[2]!.resolve(new Blob(['third'], { type: 'video/mp4' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+      expect(createUrlMock).toHaveBeenCalledTimes(1)
+
+      videoMock.pending[3]!.resolve(new Blob(['fourth'], { type: 'video/mp4' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+      expect(createUrlMock).toHaveBeenCalledTimes(2)
+      expect(layer.hasAttribute('data-video')).toBe(true)
+      expect(layer.querySelector('video')?.src).toBe('blob:stale-test-2')
+
+      // 3. Stale request #5 resolves with a Blob AFTER newer request #6 settled: must NOT replace src or create a Blob URL
+      applier.apply(full({ backgroundVideo: 'vid-fifth' }))
+      applier.apply(full({ backgroundVideo: 'vid-sixth' }))
+      expect(videoMock.pending).toHaveLength(6)
+
+      videoMock.pending[5]!.resolve(new Blob(['sixth'], { type: 'video/mp4' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+      expect(createUrlMock).toHaveBeenCalledTimes(3)
+      expect(layer.querySelector('video')?.src).toBe('blob:stale-test-3')
+
+      videoMock.pending[4]!.resolve(new Blob(['fifth'], { type: 'video/mp4' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+      expect(createUrlMock).toHaveBeenCalledTimes(3)
+      expect(layer.hasAttribute('data-video')).toBe(true)
+      expect(layer.querySelector('video')?.src).toBe('blob:stale-test-3')
+    } finally {
+      applier.dispose()
+      createUrlMock.mockImplementation(() => 'blob:mock')
+    }
+  })
+
+  it('invalidates pre-disable in-flight image/video loads on rapid disable -> re-enable with zero leaked Blob URLs', async () => {
+    const createUrlMock = vi.mocked(URL.createObjectURL)
+    const revokeUrlMock = vi.mocked(URL.revokeObjectURL)
+    createUrlMock.mockClear()
+    revokeUrlMock.mockClear()
+
+    let seq = 0
+    createUrlMock.mockImplementation(() => `blob:rapid-${++seq}`)
+
+    const { ctx } = fakeCtx()
+    const applier = new AppearanceApplier(ctx)
+    const layer = document.getElementById(BG_LAYER_ID)!
+    try {
+      // Enable with IDB image + video (both async loads remain pending)
+      const activeSettings = full({
+        enabled: true,
+        backgroundImage: 'img-same',
+        backgroundVideo: 'vid-same',
+      })
+      applier.apply(activeSettings)
+      expect(imageMock.pending).toHaveLength(1)
+      expect(videoMock.pending).toHaveLength(1)
+
+      // Rapidly disable, then re-enable with the exact same keys while pre-disable loads are in flight
+      applier.apply({ ...activeSettings, enabled: false })
+      applier.apply(activeSettings)
+      expect(imageMock.pending).toHaveLength(2)
+      expect(videoMock.pending).toHaveLength(2)
+
+      // Pre-disable requests settle first: must be ignored completely (no createObjectURL)
+      imageMock.pending[0]!.resolve(new Blob(['old-img'], { type: 'image/png' }))
+      videoMock.pending[0]!.resolve(new Blob(['old-vid'], { type: 'video/mp4' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+      expect(createUrlMock).not.toHaveBeenCalled()
+      expect(layer.hasAttribute('data-video')).toBe(false)
+
+      // Post-re-enable requests settle: exactly 1 Blob URL created per active media type
+      imageMock.pending[1]!.resolve(new Blob(['new-img'], { type: 'image/png' }))
+      videoMock.pending[1]!.resolve(new Blob(['new-vid'], { type: 'video/mp4' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+
+      expect(createUrlMock).toHaveBeenCalledTimes(2)
+      expect(document.body.style.getPropertyValue('--dsw-appearance-bg-image')).toBe('url("blob:rapid-1")')
+      expect(layer.hasAttribute('data-video')).toBe(true)
+      expect(layer.querySelector('video')?.src).toBe('blob:rapid-2')
+
+      // Disposing revokes every created Blob URL
+      applier.dispose()
+      expect(revokeUrlMock).toHaveBeenCalledWith('blob:rapid-1')
+      expect(revokeUrlMock).toHaveBeenCalledWith('blob:rapid-2')
+      expect(revokeUrlMock).toHaveBeenCalledTimes(createUrlMock.mock.calls.length)
+    } finally {
+      applier.dispose()
+      createUrlMock.mockImplementation(() => 'blob:mock')
     }
   })
 })

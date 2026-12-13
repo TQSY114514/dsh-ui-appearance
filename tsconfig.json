@@ -15,5 +15,6 @@
       "@deepseek-ai/*": ["./types/peers.d.ts"]
     }
   },
-  "include": ["src", "tests", "types"]
+  "include": ["src", "tests", "types"],
+  "exclude": ["tests/check-host-drift.spec.ts"]
 }

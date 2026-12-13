@@ -11,7 +11,7 @@ A fine-grained appearance customization plugin for DeepSeek Harness — beyond f
 [![Release](https://img.shields.io/github/v/release/TQSY114514/dsh-ui-appearance.svg?style=flat-square&color=8250df&labelColor=161b22&label=release)](https://github.com/TQSY114514/dsh-ui-appearance/releases)
 [![license](https://img.shields.io/npm/l/dsh-ui-appearance.svg?style=flat-square&color=8b949e&labelColor=161b22)](./LICENSE)
 
-> Zero core-code changes: everything goes through the official plugin mechanism (`ctx.theme.overrideTokens()` theme extension point and the `settings.general.item` slot). Uninstalling restores the stock UI completely.
+> Zero core-code changes: everything goes through the official plugin mechanism (`ctx.theme.overrideTokens()` theme extension point and the dedicated `settings.section` slot, with `settings.general.item` fallback on older hosts). Uninstalling restores the stock UI completely.
 
 ## Screenshots
 
@@ -91,19 +91,19 @@ Uninstall: `dsh plugin --profile <name> remove dsh-ui-appearance` (for the scrip
 
 ## Usage
 
-1. Open the WebUI, go to Settings → General in the sidebar.
-2. Below the Appearance row, find "个性化外观" (Personalized appearance) and expand it.
-3. Pick a preset for a quick skin, fine-tune the 6 color roles with pickers or HEX input, upload or drag in a wallpaper/video, and drag the ambience and interface sliders.
-4. Done. Everything applies live — no refresh, no save.
+1. Open the WebUI and go directly to **Settings → Appearance** in the sidebar (on older hosts without dedicated section slots, it falls back under Settings → General).
+2. Pick a preset for a quick skin, fine-tune the 6 color roles with pickers or HEX input, upload or drag in a wallpaper/video, and drag the ambience and interface sliders (use the **Enable appearance customization** toggle at the top to pause customization anytime without losing your saved settings).
+3. Done. Everything applies live — no refresh, no save.
 
 Settings panel at a glance:
 
 | Section | Controls |
 |---|---|
+| Header toggle | **Enable appearance customization** master switch (disabling immediately pauses customization and restores the stock UI while keeping all saved colors, opacities, and backgrounds intact) |
 | Mode & Presets | Independent Light Mode (Default / Dawn / Sky / Mint / Sakura / Clay) and Dark Mode (Default / Midnight / Ocean / Forest / Rose / Monochrome) presets; free to keep tuning after applying |
 | Theme colors | 6 roles × (picker + HEX): accent, background, panel, input, text, border (WYSIWYG global fidelity with automatic contrast guardrails on bubbles, buttons, and selection) |
 | Background | Image upload/replace/remove, video upload/remove, **load from URL (image/video)**, image opacity, background blur, scrim |
-| Interface | Panel opacity, sidebar opacity, settings & modal opacity, menu & popover opacity, input opacity, code-block opacity, emphasis tint, glass blur |
+| Interface | **Low-power mode** (Auto / On / Off — disables glass/background blur and pauses background video on its first frame), panel opacity, sidebar opacity, settings & modal opacity, menu & popover opacity, input opacity, code-block opacity, emphasis tint, glass blur |
 | Color scheme | Export palette, import palette (JSON text) |
 
 ## Persistence & reset
@@ -133,7 +133,7 @@ Settings panel at a glance:
 
 ## FAQ
 
-- **Q: Customizer panel does not appear in DSH settings after installation or update?**
+- **Q: The "Appearance" section does not appear in DSH settings after installation or update?**
   - **Check Profile**: Verify the plugin is installed to the active profile (DSH Desktop defaults to `desktop`, WebUI defaults to `web`; run `dsh plugin list` to check).
   - **Build & Restart**: When installing from source, ensure `pnpm prepare` was run to compile `lib/` before restarting DSH services (e.g. `dsh web`).
   - **Clear Cache**: Hard-refresh via `Ctrl + F5` (`Cmd + Shift + R` on macOS) to purge old bundle caches.

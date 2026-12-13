@@ -558,8 +558,10 @@ export class AppearanceApplier {
   private videoEl: HTMLVideoElement | undefined
   private videoUrl: string | undefined
   private videoKey = ''
+  private videoReqId = 0
   private imageToken = ''
   private imageUrl: string | undefined
+  private imageReqId = 0
   private removeOverrides: (() => void) | undefined
   private videoFailed = false
   private lastSettings: AppearanceSettings = DEFAULT_SETTINGS
@@ -633,7 +635,8 @@ export class AppearanceApplier {
 
   /** Whether the background video should be paused for power saving. */
   private shouldPauseVideo(settings: AppearanceSettings): boolean {
-    return Boolean(document.hidden) || this.isLowPowerActive(settings)
+    const hidden = typeof document !== 'undefined' && Boolean(document.hidden)
+    return hidden || this.isLowPowerActive(settings)
   }
 
   /**
@@ -910,6 +913,7 @@ export class AppearanceApplier {
    */
   private async syncImage(token: string): Promise<void> {
     if (token === this.imageToken) return
+    const reqId = ++this.imageReqId
     this.imageToken = token
     this.teardownImage()
     const body = document.body
@@ -921,17 +925,23 @@ export class AppearanceApplier {
       body.style.setProperty('--dsw-appearance-bg-image', `url("${token}")`)
       return
     }
-    const blob = await getImage(token)
-    if (this.imageToken !== token || this.disposed || !this.lastSettings.enabled) {
+    let blob: Blob | undefined
+    try {
+      blob = await getImage(token)
+    } catch {
+      blob = undefined
+    }
+    if (this.imageReqId !== reqId || this.imageToken !== token || this.disposed || !this.lastSettings.enabled) {
       // Superseded by a newer apply, retracted, or disposed; the newer syncImage owns the variable.
       return
     }
     if (blob === undefined) {
-      // Deleted while loading: fall back to no wallpaper.
+      // Deleted or unreadable while loading: fall back to no wallpaper.
       this.imageToken = ''
       body.style.setProperty('--dsw-appearance-bg-image', 'none')
       return
     }
+    this.teardownImage()
     this.imageUrl = URL.createObjectURL(blob)
     body.style.setProperty('--dsw-appearance-bg-image', `url("${this.imageUrl}")`)
   }
@@ -952,6 +962,7 @@ export class AppearanceApplier {
    */
   private async syncVideo(key: string): Promise<void> {
     if (key === '') {
+      this.videoReqId += 1
       this.videoKey = ''
       this.teardownVideo()
       this.layer.removeAttribute('data-video')
@@ -959,19 +970,30 @@ export class AppearanceApplier {
       return
     }
     if (key === this.videoKey) return
+    const reqId = ++this.videoReqId
     this.videoKey = key
     this.teardownVideo()
-    const record = await getVideo(key)
-    if (record === undefined || this.videoKey !== key || this.disposed || !this.lastSettings.enabled) {
-      // Deleted while loading, or superseded by a newer apply/retract/dispose.
+    let record: Blob | undefined
+    try {
+      record = await getVideo(key)
+    } catch {
+      record = undefined
+    }
+    if (this.videoReqId !== reqId || this.videoKey !== key || this.disposed || !this.lastSettings.enabled) {
+      // Superseded by a newer apply, retracted, or disposed; the newer syncVideo owns the layer.
+      return
+    }
+    if (record === undefined) {
+      // Deleted or unreadable while loading: drop the video layer cleanly.
       this.videoKey = ''
       this.layer.removeAttribute('data-video')
       this.reportVideoError(false)
       return
     }
+    this.teardownVideo()
     const video = this.ensureVideo()
     const paused = this.shouldPauseVideo(this.lastSettings)
-    video.preload = 'auto'
+    video.preload = paused ? 'metadata' : 'auto'
     video.autoplay = !paused
     this.videoUrl = URL.createObjectURL(record)
     video.src = this.videoUrl
@@ -979,16 +1001,20 @@ export class AppearanceApplier {
     // wallpaper fallback (if any) shows instead of a black frame, and tell the
     // row — otherwise the failure is indistinguishable from "no background".
     video.onerror = (): void => {
-      if (this.videoEl !== video) return
+      if (this.videoEl !== video || this.videoReqId !== reqId) return
       this.videoKey = ''
       this.layer.removeAttribute('data-video')
       this.teardownVideo()
       this.reportVideoError(true)
     }
+    video.onloadedmetadata = (): void => {
+      if (this.videoEl !== video || this.videoReqId !== reqId) return
+      this.syncVideoPlayback()
+    }
     // Decoding started: the codec is supported after all (a swapped-in video
     // may recover from a previous failure).
     video.onloadeddata = (): void => {
-      if (this.videoEl !== video) return
+      if (this.videoEl !== video || this.videoReqId !== reqId) return
       this.reportVideoError(false)
       this.syncVideoPlayback()
     }
@@ -1005,12 +1031,28 @@ export class AppearanceApplier {
   /** Pause or resume the active background video according to visibility and low-power state. */
   private syncVideoPlayback(): void {
     if (!this.videoEl) return
-    if (this.shouldPauseVideo(this.lastSettings)) {
+    const lowPower = this.isLowPowerActive(this.lastSettings)
+    const hidden = typeof document !== 'undefined' && Boolean(document.hidden)
+    if (lowPower) {
+      this.videoEl.autoplay = false
+      this.videoEl.preload = 'metadata'
+      if (typeof this.videoEl.pause === 'function') {
+        this.videoEl.pause()
+      }
+      try {
+        if (this.videoEl.currentTime !== 0) {
+          this.videoEl.currentTime = 0
+        }
+      } catch {
+        // Ignore unseekable state before metadata loads.
+      }
+    } else if (hidden) {
       this.videoEl.autoplay = false
       if (typeof this.videoEl.pause === 'function') {
         this.videoEl.pause()
       }
     } else {
+      this.videoEl.preload = 'auto'
       this.videoEl.autoplay = true
       this.videoEl.play().catch(() => {})
     }
@@ -1045,6 +1087,7 @@ export class AppearanceApplier {
   private teardownVideo(): void {
     if (this.videoEl) {
       this.videoEl.onerror = null
+      this.videoEl.onloadedmetadata = null
       this.videoEl.onloadeddata = null
       this.videoEl.remove()
       this.videoEl = undefined
@@ -1057,10 +1100,12 @@ export class AppearanceApplier {
 
   /** Retract every DOM node, token override, CSS variable, and attribute owned by this applier. */
   private retract(): void {
+    this.imageReqId += 1
+    this.videoReqId += 1
     this.removeOverrides?.()
     this.removeOverrides = undefined
     // Drop the keys BEFORE tearing down: a getVideo()/getImage() still in
-    // flight resolves after retract/dispose, and the key comparison is what stops it
+    // flight resolves after retract/dispose, and the key/reqId comparison is what stops it
     // from recreating media on the removed layer.
     this.videoKey = ''
     this.teardownVideo()

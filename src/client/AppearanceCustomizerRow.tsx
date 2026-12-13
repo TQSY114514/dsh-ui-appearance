@@ -59,7 +59,7 @@ export interface AppearanceCustomizerInjected {
 
 /** Full component props: runtime share + store share + locale seat + injected face. */
 export type AppearanceCustomizerComponentProps =
-  PropsRuntime<'settings.section'> & PropsStore<ReturnType<typeof createAppearanceRowStore>>
+  PropsRuntime<'settings.section' | 'settings.general.item'> & PropsStore<ReturnType<typeof createAppearanceRowStore>>
   & PropsLocale<'settings.appearance'> & AppearanceCustomizerInjected
 
 /** Stock display color per role and mode, shown when the role is unset
@@ -417,11 +417,12 @@ export function AppearanceCustomizerRow({
     setVideoError(null)
     try {
       // Replacing a video must drop the previous IndexedDB record, or the
-      // store accumulates one entry per upload.
+      // store accumulates one entry per upload. Delete only after saving
+      // succeeds so quota/IDB errors never leave a dangling old key.
       const oldKey = settings.backgroundVideo
-      if (oldKey !== '') void deleteVideo(oldKey)
       const key = await saveVideo(file, file.name)
       setVideo(key)
+      if (oldKey !== '' && oldKey !== key) void deleteVideo(oldKey)
     } catch {
       setVideoError('read')
     } finally {
@@ -440,11 +441,11 @@ export function AppearanceCustomizerRow({
     try {
       if (classifyUrl(url) === 'video') {
         const file = await loadVideoFromUrl(url)
-        // Replacing a video must drop the previous record (same rule as uploads).
+        // Replacing a video must drop the previous record only after save succeeds (same rule as uploads).
         const oldKey = settings.backgroundVideo
-        if (oldKey !== '') void deleteVideo(oldKey)
         const key = await saveVideo(file, file.name)
         setVideo(key)
+        if (oldKey !== '' && oldKey !== key) void deleteVideo(oldKey)
       } else {
         const payload = await loadImageFromUrl(url)
         // Store by reference (same rule as uploads).

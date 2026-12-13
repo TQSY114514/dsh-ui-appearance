@@ -72,7 +72,7 @@
     "lint": "biome lint --error-on-warnings",
     "test": "vitest run",
     "test:browser": "vitest run --config vitest.browser.config.ts",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.scripts.json --noEmit",
     "verify:pack": "unrun scripts/verify-pack.ts",
     "check:host-drift": "unrun scripts/check-host-drift.ts"
   },

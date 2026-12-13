@@ -10,6 +10,7 @@ import {
   type AppearanceCustomizerComponentProps,
 } from '../src/client/AppearanceCustomizerRow.tsx'
 import { createAppearanceRowStore } from '../src/client/settings-store.ts'
+import { deleteVideo, saveVideo } from '../src/client/video-store.ts'
 import type { AppearanceRole, ThemeMode } from '../src/appearance-settings.ts'
 // Pulls the settings.appearance LocaleNamespaceMap augmentation into the program.
 import type {} from '../src/client/index.ts'
@@ -35,7 +36,11 @@ vi.mock('../src/client/video-store.ts', () => ({
   deleteVideo: vi.fn(async () => {}),
 }))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+  vi.restoreAllMocks()
+})
 
 const COPY: Record<string, string> = {
   'nav.title': 'Appearance',
@@ -66,6 +71,11 @@ const COPY: Record<string, string> = {
   'background.videoError.type': 'That is not a video file',
   'background.videoHint': 'video plays muted in a loop',
   'background.videoUnsupported': 'this browser cannot play that codec',
+  'background.url': 'Load background from URL',
+  'background.urlPlaceholder': 'Paste an image or video URL',
+  'background.urlLoad': 'Load',
+  'background.urlLoading': 'Loading…',
+  'background.urlError.network': 'Could not load that URL — check the network or the address',
   'background.opacity': 'Image opacity',
   'background.blur': 'Background blur',
   'background.scrim': 'Background scrim',
@@ -447,5 +457,75 @@ describe('AppearanceCustomizerRow', () => {
     expect(b.resetMode).toHaveBeenCalledWith('light')
     // Swatch falls back to the stock blue once the role is cleared.
     expect(accent.parentElement?.getAttribute('style')).toBe('background-color: rgb(65, 118, 230);')
+  })
+
+  it('keeps the previous video when saveVideo rejects during file upload and renders the error', async () => {
+    const b = mount()
+    act(() => { b.store.actions.patch({ backgroundVideo: 'old-video-key' }) })
+    vi.mocked(saveVideo).mockRejectedValueOnce(new Error('QuotaExceededError'))
+
+    const input = document.querySelector('input[accept^="video/mp4"]')
+    if (!(input instanceof HTMLInputElement)) throw new Error('missing video input')
+    const file = new File(['x'], 'clip.mp4', { type: 'video/mp4' })
+    Object.defineProperty(input, 'files', { value: [file] })
+    await act(async () => {
+      fireEvent.change(input)
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+    })
+
+    expect(deleteVideo).not.toHaveBeenCalled()
+    expect(b.setVideo).not.toHaveBeenCalled()
+    expect(screen.getByText('Could not read that video, try another one')).toBeDefined()
+  })
+
+  it('keeps the previous video when saveVideo rejects during URL load and renders the error', async () => {
+    const b = mount()
+    act(() => { b.store.actions.patch({ backgroundVideo: 'old-video-key' }) })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      blob: async () => new Blob(['video-bytes'], { type: 'video/mp4' }),
+    } as unknown as Response)
+    vi.mocked(saveVideo).mockRejectedValueOnce(new Error('QuotaExceededError'))
+
+    const urlInput = screen.getByLabelText('Load background from URL')
+    fireEvent.change(urlInput, { target: { value: 'https://example.com/bg.mp4' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Load' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+    })
+
+    expect(deleteVideo).not.toHaveBeenCalled()
+    expect(b.setVideo).not.toHaveBeenCalled()
+    expect(screen.getByText('Could not load that URL — check the network or the address')).toBeDefined()
+  })
+
+  it('deletes the previous video only after saveVideo succeeds and setVideo is called', async () => {
+    const b = mount()
+    act(() => { b.store.actions.patch({ backgroundVideo: 'old-video-key' }) })
+    const callOrder: string[] = []
+    vi.mocked(saveVideo).mockImplementationOnce(async () => {
+      callOrder.push('saveVideo')
+      return 'new-video-key'
+    })
+    b.setVideo.mockImplementationOnce(() => {
+      callOrder.push('setVideo')
+    })
+    vi.mocked(deleteVideo).mockImplementationOnce(async () => {
+      callOrder.push('deleteVideo')
+    })
+
+    const input = document.querySelector('input[accept^="video/mp4"]')
+    if (!(input instanceof HTMLInputElement)) throw new Error('missing video input')
+    const file = new File(['x'], 'clip.mp4', { type: 'video/mp4' })
+    Object.defineProperty(input, 'files', { value: [file] })
+    await act(async () => {
+      fireEvent.change(input)
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+    })
+
+    expect(b.setVideo).toHaveBeenCalledWith('new-video-key')
+    expect(deleteVideo).toHaveBeenCalledWith('old-video-key')
+    expect(callOrder).toEqual(['saveVideo', 'setVideo', 'deleteVideo'])
   })
 })
