@@ -317,7 +317,13 @@ export function apply(ctx: ClientContext): void {
     }
     current = patch
     commit()
-    if (field === 'enabled' || field === 'lowPowerMode') {
+    if (
+      field === 'enabled'
+      || field === 'lowPowerMode'
+      || field === 'backgroundFit'
+      || field === 'backgroundPositionX'
+      || field === 'backgroundPositionY'
+    ) {
       flushApply()
     }
   }

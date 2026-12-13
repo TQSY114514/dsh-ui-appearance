@@ -1,7 +1,7 @@
 /** Persistence sanitizer: schema validation and clamping of stored settings. */
 import { describe, expect, it } from 'vitest'
 import {
-  BACKGROUND_BLUR_MAX, DEFAULT_SETTINGS, EMPHASIS_ALPHA_MAX, sanitizeSettings,
+  BACKGROUND_BLUR_MAX, BACKGROUND_FITS, DEFAULT_SETTINGS, EMPHASIS_ALPHA_MAX, SETTINGS_SCHEMA_VERSION, sanitizeSettings,
 } from '../src/appearance-settings.ts'
 
 describe('sanitizeSettings', () => {
@@ -35,13 +35,14 @@ describe('sanitizeSettings', () => {
   it('clamps numbers to the schema bounds', () => {
     const sanitized = sanitizeSettings({
       ...DEFAULT_SETTINGS,
-      backgroundOpacity: 5, scrim: -1, surfaceAlpha: Number.NaN,
+      backgroundOpacity: 5, scrim: -2.5, surfaceAlpha: Number.NaN,
       backgroundBlur: 999, glassBlur: -3, emphasisAlpha: 9,
       inputAlpha: 5, codeAlpha: -1,
       sidebarAlpha: 2, modalAlpha: -0.5, popoverAlpha: 1.5,
+      backgroundPositionX: -10, backgroundPositionY: 150,
     })
     expect(sanitized.backgroundOpacity).toBe(1)
-    expect(sanitized.scrim).toBe(0)
+    expect(sanitized.scrim).toBe(-1)
     expect(sanitized.surfaceAlpha).toBe(DEFAULT_SETTINGS.surfaceAlpha)
     expect(sanitized.backgroundBlur).toBe(BACKGROUND_BLUR_MAX)
     expect(sanitized.glassBlur).toBe(0)
@@ -51,6 +52,10 @@ describe('sanitizeSettings', () => {
     expect(sanitized.sidebarAlpha).toBe(1)
     expect(sanitized.modalAlpha).toBe(0)
     expect(sanitized.popoverAlpha).toBe(1)
+    expect(sanitized.backgroundPositionX).toBe(0)
+    expect(sanitized.backgroundPositionY).toBe(100)
+
+    expect(sanitizeSettings({ ...DEFAULT_SETTINGS, scrim: 2.5 }).scrim).toBe(1)
   })
 
   it('rejects non-number numerics instead of feeding them into CSS', () => {
@@ -236,5 +241,100 @@ describe('sanitizeSettings', () => {
       expect(result.enabled).toBe(true)
       expect(result.lowPowerMode).toBe('auto')
     }
+  })
+
+  it('validates schemaVersion, backgroundFit, and backgroundPositionX/Y defaults and bounds', () => {
+    expect(SETTINGS_SCHEMA_VERSION).toBe(2)
+    expect(BACKGROUND_FITS).toEqual(['cover', 'contain'])
+    expect(DEFAULT_SETTINGS.schemaVersion).toBe(2)
+    expect(DEFAULT_SETTINGS.backgroundFit).toBe('cover')
+    expect(DEFAULT_SETTINGS.backgroundPositionX).toBe(50)
+    expect(DEFAULT_SETTINGS.backgroundPositionY).toBe(50)
+
+    expect(sanitizeSettings({ schemaVersion: 1 }).schemaVersion).toBe(2)
+    expect(sanitizeSettings({}).schemaVersion).toBe(2)
+
+    expect(sanitizeSettings({ backgroundFit: 'cover' }).backgroundFit).toBe('cover')
+    expect(sanitizeSettings({ backgroundFit: 'contain' }).backgroundFit).toBe('contain')
+    expect(sanitizeSettings({ backgroundFit: 'fill' }).backgroundFit).toBe('cover')
+    expect(sanitizeSettings({ backgroundFit: 99 }).backgroundFit).toBe('cover')
+
+    const positioned = sanitizeSettings({
+      ...DEFAULT_SETTINGS,
+      backgroundPositionX: 25,
+      backgroundPositionY: 75,
+    })
+    expect(positioned.backgroundPositionX).toBe(25)
+    expect(positioned.backgroundPositionY).toBe(75)
+
+    const invalidPos = sanitizeSettings({
+      ...DEFAULT_SETTINGS,
+      backgroundPositionX: '25%',
+      backgroundPositionY: Number.POSITIVE_INFINITY,
+    })
+    expect(invalidPos.backgroundPositionX).toBe(50)
+    expect(invalidPos.backgroundPositionY).toBe(50)
+  })
+
+  it('migrates legacy v1 scrim deterministically based on dark/light bias and leaves v2 untouched', () => {
+    // Dark-biased legacy v1 configs flip positive scrim to negative
+    const darkPreset = sanitizeSettings({
+      scrim: 0.4,
+      light: { preset: '' },
+      dark: { preset: 'midnight' },
+    })
+    expect(darkPreset.scrim).toBe(-0.4)
+    expect(darkPreset.schemaVersion).toBe(2)
+
+    const darkBg = sanitizeSettings({
+      scrim: 0.6,
+      light: { background: '' },
+      dark: { background: '#10141c' },
+    })
+    expect(darkBg.scrim).toBe(-0.6)
+
+    const legacyFlatDark = sanitizeSettings({
+      scrim: 2.5,
+      background: '#0b0e14',
+    })
+    expect(legacyFlatDark.scrim).toBe(-1)
+
+    const legacyFlatPreset = sanitizeSettings({
+      scrim: 0.35,
+      preset: 'ocean',
+    })
+    expect(legacyFlatPreset.scrim).toBe(-0.35)
+
+    // Light-biased or neutral legacy v1 configs keep positive scrim
+    const lightPreset = sanitizeSettings({
+      scrim: 0.4,
+      light: { preset: 'dawn' },
+      dark: { preset: 'midnight' },
+    })
+    expect(lightPreset.scrim).toBe(0.4)
+
+    const lightBg = sanitizeSettings({
+      scrim: 0.5,
+      light: { background: '#f8fafc' },
+      dark: { background: '#10141c' },
+    })
+    expect(lightBg.scrim).toBe(0.5)
+
+    const neutralLegacy = sanitizeSettings({ scrim: 0.4 })
+    expect(neutralLegacy.scrim).toBe(0.4)
+
+    // Non-positive v1 scrim is never flipped
+    expect(sanitizeSettings({ scrim: 0, dark: { preset: 'midnight' } }).scrim).toBe(0)
+    expect(sanitizeSettings({ scrim: -0.3, dark: { preset: 'midnight' } }).scrim).toBe(-0.3)
+
+    // Explicit v2 config preserves positive scrim even with dark preset
+    const v2Explicit = sanitizeSettings({
+      schemaVersion: 2,
+      scrim: 0.4,
+      light: { preset: '' },
+      dark: { preset: 'midnight' },
+    })
+    expect(v2Explicit.scrim).toBe(0.4)
+    expect(v2Explicit.schemaVersion).toBe(2)
   })
 })

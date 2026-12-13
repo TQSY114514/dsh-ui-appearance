@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 /** Image preparation: rejection, brightness sampling, edge-bound resampling, pass-through. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { hexToOklch, relativeLuminance } from '../src/client/color.ts'
 import {
   derivePalette, fitWithin, MAX_INPUT_BYTES, prepareImage, RESAMPLE_EDGE,
   sampleAccentColor, sampleImageDarkness,
@@ -147,6 +148,23 @@ describe('derivePalette', () => {
     // Light mode surfaces must have high lightness (> 0.85)
     expect(light(palette.background)).toBeGreaterThan(0.9)
     expect(light(palette.panel)).toBeGreaterThan(0.9)
+  })
+
+  it('keeps perceived luminance uniform across yellow and blue hues and keeps neutral gray achromatic', () => {
+    const yellow = derivePalette('#e6c229', true)
+    const blue = derivePalette('#3b82f6', true)
+
+    expect(Math.abs(relativeLuminance(yellow.background) - relativeLuminance(blue.background))).toBeLessThan(0.005)
+    expect(Math.abs(relativeLuminance(yellow.panel) - relativeLuminance(blue.panel))).toBeLessThan(0.005)
+    expect(Math.abs(relativeLuminance(yellow.input) - relativeLuminance(blue.input))).toBeLessThan(0.005)
+
+    for (const isDark of [true, false]) {
+      const neutral = derivePalette('#808080', isDark)
+      expect(hexToOklch(neutral.background).c).toBeLessThan(0.005)
+      expect(hexToOklch(neutral.panel).c).toBeLessThan(0.005)
+      expect(hexToOklch(neutral.input).c).toBeLessThan(0.005)
+      expect(hexToOklch(neutral.border).c).toBeLessThan(0.005)
+    }
   })
 })
 

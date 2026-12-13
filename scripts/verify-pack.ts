@@ -18,6 +18,7 @@ const REQUIRED_FILES = [
   'lib/invariant.d.ts',
   'lib/client.js',
   'lib/client.d.ts',
+  'assets/icon.svg',
   'cordis.patch.yml',
   'package.json',
 ] as const

@@ -1,6 +1,8 @@
 /** Pure hex color helpers. */
 import { describe, expect, it } from 'vitest'
-import { formatHex, isHexColor, mixHex, parseHex, withAlpha, contrastRatio } from '../src/client/color.ts'
+import {
+  contrastRatio, formatHex, hexToOklch, isHexColor, mixHex, oklchToHex, parseHex, rgbToOklch, withAlpha,
+} from '../src/client/color.ts'
 
 describe('isHexColor', () => {
   it('accepts 3- and 6-digit hex with or without leading hash formality', () => {
@@ -80,6 +82,61 @@ describe('contrastRatio', () => {
 
   it('handles shorthand hex correctly', () => {
     expect(contrastRatio('#000', '#fff')).toBeCloseTo(21, 1)
+  })
+})
+
+describe('OKLCH conversions', () => {
+  it('round-trips white, black, gray, and primary sRGB colors accurately', () => {
+    const samples = ['#ffffff', '#000000', '#808080', '#ff0000', '#00ff00', '#0000ff', '#ffff00']
+    for (const hex of samples) {
+      const { l, c, h } = hexToOklch(hex)
+      expect(l).toBeGreaterThanOrEqual(0)
+      expect(l).toBeLessThanOrEqual(1)
+      expect(c).toBeGreaterThanOrEqual(0)
+      expect(h).toBeGreaterThanOrEqual(0)
+      expect(h).toBeLessThan(360)
+      expect(oklchToHex(l, c, h)).toBe(hex)
+    }
+
+    const white = rgbToOklch(255, 255, 255)
+    expect(white.l).toBeCloseTo(1, 5)
+    expect(white.c).toBeCloseTo(0, 5)
+
+    const black = rgbToOklch(0, 0, 0)
+    expect(black.l).toBeCloseTo(0, 5)
+    expect(black.c).toBeCloseTo(0, 5)
+
+    const gray = rgbToOklch(128, 128, 128)
+    expect(gray.c).toBeCloseTo(0, 5)
+  })
+
+  it('clamps out-of-gamut chroma and out-of-range inputs without NaN or invalid hex', () => {
+    const cases: Array<[number, number, number]> = [
+      [0.7, 0.5, 140],
+      [0.5, 10, 30],
+      [1.5, 0.4, 240],
+      [-0.2, 0.2, 0],
+      [0.5, -0.3, 180],
+      [Number.NaN, 0.2, 120],
+    ]
+    for (const [l, c, h] of cases) {
+      const hex = oklchToHex(l, c, h)
+      expect(hex).toMatch(/^#[0-9a-f]{6}$/)
+    }
+    expect(oklchToHex(1.5, 0.4, 240)).toBe('#ffffff')
+    expect(oklchToHex(-0.2, 0.2, 0)).toBe('#000000')
+  })
+
+  it('preserves hue during out-of-gamut chroma reduction and wraps hue angles', () => {
+    for (const targetHue of [25, 90, 145, 220, 310]) {
+      const clampedHex = oklchToHex(0.65, 0.35, targetHue)
+      const roundTripped = hexToOklch(clampedHex)
+      const diff = Math.abs(roundTripped.h - targetHue)
+      const angularDiff = Math.min(diff, 360 - diff)
+      expect(angularDiff).toBeLessThan(1.5)
+    }
+    expect(oklchToHex(0.65, 0.12, -30)).toBe(oklchToHex(0.65, 0.12, 330))
+    expect(oklchToHex(0.65, 0.12, 390)).toBe(oklchToHex(0.65, 0.12, 30))
   })
 })
 

@@ -3,6 +3,18 @@
 /** Settings namespace owned by the appearance plugin (kept for the record). */
 export const APPEARANCE_SETTINGS_NAMESPACE = 'ui-appearance'
 
+/** Persisted settings schema version. */
+export const SETTINGS_SCHEMA_VERSION = 2
+
+/** Supported background media fit modes. */
+export type BackgroundFit = 'cover' | 'contain'
+
+/** Valid background media fit modes. */
+export const BACKGROUND_FITS = ['cover', 'contain'] as const
+
+/** Preset IDs that bias the theme toward dark mode. */
+const DARK_PRESET_IDS = ['midnight', 'ocean', 'forest', 'rose', 'monochrome']
+
 /** Max background image blur in px (schema bound). */
 export const BACKGROUND_BLUR_MAX = 30
 
@@ -73,6 +85,8 @@ export const DEFAULT_DARK_THEME: ModeThemeSettings = { ...DEFAULT_MODE_THEME }
  * stock value as the default.
  */
 export interface AppearanceSettings extends AppearanceColors {
+  /** Schema version of the persisted settings record. */
+  schemaVersion: number
   /** Master toggle; `false` retracts all DOM/token mutations while preserving saved settings & IndexedDB media. */
   enabled: boolean
   /** Performance degradation mode; `'auto'` follows system `prefers-reduced-transparency` / `prefers-reduced-motion`. */
@@ -85,13 +99,19 @@ export interface AppearanceSettings extends AppearanceColors {
   backgroundImage: string
   /** IndexedDB key of the background video; '' clears the video. */
   backgroundVideo: string
+  /** Background media sizing mode ('cover' fills viewport, 'contain' fits whole media). */
+  backgroundFit: BackgroundFit
+  /** Background media horizontal focal point percentage, 0..100 (default 50). */
+  backgroundPositionX: number
+  /** Background media vertical focal point percentage, 0..100 (default 50). */
+  backgroundPositionY: number
   /** The background image was analyzed as predominantly dark. */
   imageDark: boolean
   /** Background image layer opacity, 0..1. */
   backgroundOpacity: number
   /** Background image blur in px, 0..30. */
   backgroundBlur: number
-  /** Readability scrim over the background image, 0..1 (0 = no veil). */
+  /** Bidirectional background readability veil, -1..1 (< 0 darkens with deep veil, 0 = none, > 0 lightens with white veil). */
   scrim: number
   /** UI surface opacity, 0..1 (1 = fully opaque surfaces). */
   surfaceAlpha: number
@@ -117,6 +137,7 @@ export interface AppearanceSettings extends AppearanceColors {
 
 /** The section with every color role left stock and every effect off. */
 export const DEFAULT_SETTINGS: AppearanceSettings = {
+  schemaVersion: SETTINGS_SCHEMA_VERSION,
   enabled: true,
   lowPowerMode: 'auto',
   accent: '',
@@ -130,6 +151,9 @@ export const DEFAULT_SETTINGS: AppearanceSettings = {
   dark: { ...DEFAULT_DARK_THEME },
   backgroundImage: '',
   backgroundVideo: '',
+  backgroundFit: 'cover',
+  backgroundPositionX: 50,
+  backgroundPositionY: 50,
   imageDark: false,
   backgroundOpacity: 1,
   backgroundBlur: 0,
@@ -147,9 +171,11 @@ export const DEFAULT_SETTINGS: AppearanceSettings = {
 
 /** Number fields and their schema bounds, used to sanitize persisted input. */
 const NUMERIC_BOUNDS: Record<string, { min: number; max: number }> = {
+  backgroundPositionX: { min: 0, max: 100 },
+  backgroundPositionY: { min: 0, max: 100 },
   backgroundOpacity: { min: 0, max: 1 },
   backgroundBlur: { min: 0, max: BACKGROUND_BLUR_MAX },
-  scrim: { min: 0, max: 1 },
+  scrim: { min: -1, max: 1 },
   surfaceAlpha: { min: 0, max: 1 },
   sidebarAlpha: { min: 0, max: 1 },
   modalAlpha: { min: 0, max: 1 },
@@ -246,7 +272,7 @@ export function sanitizeSettings(
   } else {
     // 3. Legacy migration: migrate flat settings into mode configurations
     const isDark = (result.background !== '' && isDarkHex(result.background))
-      || ['midnight', 'ocean', 'forest', 'rose', 'monochrome'].includes(result.preset)
+      || DARK_PRESET_IDS.includes(result.preset)
     const legacyTheme: ModeThemeSettings = {
       accent: result.accent,
       background: result.background,
@@ -330,6 +356,31 @@ export function sanitizeSettings(
   } else {
     result.lowPowerMode = 'auto'
   }
+
+  const backgroundFit = source.backgroundFit
+  if (typeof backgroundFit === 'string' && BACKGROUND_FITS.includes(backgroundFit as BackgroundFit)) {
+    result.backgroundFit = backgroundFit as BackgroundFit
+  } else {
+    result.backgroundFit = 'cover'
+  }
+
+  // Deterministic v1 -> v2 scrim migration: legacy v1 records lacked schemaVersion
+  // and stored positive-only scrim whose dark-mode rendering used a dark veil.
+  if (
+    source.schemaVersion === undefined
+    && typeof source.scrim === 'number'
+    && Number.isFinite(source.scrim)
+    && source.scrim > 0
+  ) {
+    const isDarkBiased =
+      (result.dark.background !== '' && result.light.background === '')
+      || (DARK_PRESET_IDS.includes(result.dark.preset) && result.light.preset === '')
+      || (DARK_PRESET_IDS.includes(result.preset) && result.light.preset === '')
+      || (result.background !== '' && isDarkHex(result.background) && result.light.background === '')
+    const clampedScrim = Math.min(1, source.scrim)
+    result.scrim = isDarkBiased ? -clampedScrim : clampedScrim
+  }
+  result.schemaVersion = SETTINGS_SCHEMA_VERSION
 
   // Reconciliation for sidebarAlpha and sidebarOpaque (backward compatibility):
   if (typeof source.sidebarAlpha === 'number' && Number.isFinite(source.sidebarAlpha)) {

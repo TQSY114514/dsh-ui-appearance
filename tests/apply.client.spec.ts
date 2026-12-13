@@ -543,6 +543,82 @@ describe('apply write path (localStorage)', () => {
     expect(removeOverrideRestored).not.toHaveBeenCalled()
     expect(document.getElementById(STYLE_ID)).not.toBeNull()
     expect(document.getElementById(BG_LAYER_ID)).not.toBeNull()
+
+    raf.mockClear()
+    cancelRaf.mockClear()
+    face.set('backgroundFit', 'contain')
+    expect(store.getSnapshot().settings.backgroundFit).toBe('contain')
+    expect(cancelRaf).toHaveBeenCalledWith(42)
+
+    raf.mockClear()
+    cancelRaf.mockClear()
+    face.set('backgroundPositionX', 0)
+    expect(store.getSnapshot().settings.backgroundPositionX).toBe(0)
+    expect(cancelRaf).toHaveBeenCalledWith(42)
+
+    raf.mockClear()
+    cancelRaf.mockClear()
+    face.set('backgroundPositionY', 100)
+    expect(store.getSnapshot().settings.backgroundPositionY).toBe(100)
+    expect(cancelRaf).toHaveBeenCalledWith(42)
+  })
+
+  it('applyPatch updates light, dark, and visual fields atomically in one write without clobbering media or enabled', () => {
+    const { store, face, overrideTokens } = mount()
+    face.setImage({ url: 'img-key-keep', imageDark: true })
+    face.setModeRole!('light', 'border', '#cccccc')
+    face.setModeRole!('dark', 'border', '#333333')
+    overrideTokens.mockClear()
+
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    face.applyPatch!({
+      light: { ...store.getSnapshot().settings.light, accent: '#123456', preset: 'custom' },
+      dark: { ...store.getSnapshot().settings.dark, accent: '#abcdef', preset: 'custom' },
+      surfaceAlpha: 0.72,
+      sidebarAlpha: 0.78,
+      scrim: -0.35,
+      backgroundFit: 'contain',
+      backgroundPositionX: 0,
+      backgroundPositionY: 100,
+      preset: 'custom',
+    })
+
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(overrideTokens).toHaveBeenCalledTimes(1)
+    const snap = store.getSnapshot().settings
+    expect(snap.light.accent).toBe('#123456')
+    expect(snap.light.border).toBe('#cccccc')
+    expect(snap.dark.accent).toBe('#abcdef')
+    expect(snap.dark.border).toBe('#333333')
+    expect(snap.surfaceAlpha).toBe(0.72)
+    expect(snap.sidebarAlpha).toBe(0.78)
+    expect(snap.sidebarOpaque).toBe(false)
+    expect(snap.scrim).toBe(-0.35)
+    expect(snap.backgroundFit).toBe('contain')
+    expect(snap.backgroundPositionX).toBe(0)
+    expect(snap.backgroundPositionY).toBe(100)
+    // Preserved untouched media and enabled state
+    expect(snap.backgroundImage).toBe('img-key-keep')
+    expect(snap.imageDark).toBe(true)
+    expect(snap.backgroundVideo).toBe('')
+    expect(snap.enabled).toBe(true)
+
+    // Also preserves backgroundVideo & enabled=false even when patched with undefined light/dark
+    face.setVideo('vid-key-keep')
+    face.set('enabled', false)
+    setItem.mockClear()
+    face.applyPatch!({
+      light: undefined,
+      dark: undefined,
+      scrim: 0.25,
+    })
+    expect(setItem).toHaveBeenCalledTimes(1)
+    const afterVideo = store.getSnapshot().settings
+    expect(afterVideo.backgroundVideo).toBe('vid-key-keep')
+    expect(afterVideo.enabled).toBe(false)
+    expect(afterVideo.scrim).toBe(0.25)
+    expect(afterVideo.light.accent).toBe('#123456')
+    expect(afterVideo.dark.accent).toBe('#abcdef')
   })
 
   it('falls back to built-in strings when ctx.locale.bind or the bound translator throws', () => {

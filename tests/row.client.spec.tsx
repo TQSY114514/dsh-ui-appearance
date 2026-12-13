@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Appearance customizer settings section: header switch, preset chips, color
  * fields, sliders, low-power mode, image/video upload via drop, and reset. */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createSnapshotStore, type SessionListState, type WorkspaceListState } from '@deepseek-ai/dsh-client-runtime/client'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-web-react'
@@ -9,9 +9,11 @@ import {
   AppearanceCustomizerRow, AppearanceSettingsSection,
   type AppearanceCustomizerComponentProps,
 } from '../src/client/AppearanceCustomizerRow.tsx'
+import { MATERIAL_PRESETS } from '../src/client/color-scheme.ts'
+import { loadSavedPresets, SAVED_PRESETS_KEY } from '../src/client/saved-presets.ts'
 import { createAppearanceRowStore } from '../src/client/settings-store.ts'
 import { deleteVideo, saveVideo } from '../src/client/video-store.ts'
-import type { AppearanceRole, ThemeMode } from '../src/appearance-settings.ts'
+import type { AppearanceRole, AppearanceSettings, ThemeMode } from '../src/appearance-settings.ts'
 // Pulls the settings.appearance LocaleNamespaceMap augmentation into the program.
 import type {} from '../src/client/index.ts'
 
@@ -35,6 +37,10 @@ vi.mock('../src/client/video-store.ts', () => ({
   saveVideo: vi.fn(async () => 'video-key-1'),
   deleteVideo: vi.fn(async () => {}),
 }))
+
+beforeEach(() => {
+  localStorage.clear()
+})
 
 afterEach(() => {
   cleanup()
@@ -78,9 +84,27 @@ const COPY: Record<string, string> = {
   'background.urlError.network': 'Could not load that URL — check the network or the address',
   'background.opacity': 'Image opacity',
   'background.blur': 'Background blur',
-  'background.scrim': 'Background scrim',
-  'background.scrimHint': 'Raise the scrim to keep text readable',
+  'background.scrim': 'Background scrim (darken / lighten)',
+  'background.scrimHint': 'Negative darkens the background, 0% is off, positive lightens it to keep text legible',
+  'background.fit': 'Background fit',
+  'background.fitCover': 'Cover',
+  'background.fitContain': 'Contain',
+  'background.position': 'Focal position',
+  'background.posHint': 'Choose the alignment focal point for the image or video',
+  'background.pos.0-0': 'Top left',
+  'background.pos.50-0': 'Top center',
+  'background.pos.100-0': 'Top right',
+  'background.pos.0-50': 'Middle left',
+  'background.pos.50-50': 'Center',
+  'background.pos.100-50': 'Middle right',
+  'background.pos.0-100': 'Bottom left',
+  'background.pos.50-100': 'Bottom center',
+  'background.pos.100-100': 'Bottom right',
   'surface.title': 'Interface',
+  'surface.material': 'Material preset',
+  'material.solid': 'Solid',
+  'material.frosted': 'Frosted',
+  'material.translucent': 'Translucent',
   'lowPower.title': 'Low-power mode',
   'lowPower.auto': 'Auto',
   'lowPower.on': 'On',
@@ -93,14 +117,20 @@ const COPY: Record<string, string> = {
   'surface.popoverOpacity': 'Menu & popover opacity',
   'surface.glass': 'Glass blur',
   'surface.hint': 'Lower panel opacity',
-  'scheme.title': 'Color scheme',
-  'scheme.export': 'Export colors',
-  'scheme.import': 'Import colors',
-  'scheme.importPlaceholder': 'Paste an exported color scheme JSON…',
+  'scheme.title': 'Snapshots & presets',
+  'scheme.export': 'Export snapshot',
+  'scheme.import': 'Import snapshot',
+  'scheme.importPlaceholder': 'Paste an exported snapshot or color scheme JSON…',
   'scheme.apply': 'Apply',
   'scheme.cancel': 'Cancel',
-  'scheme.invalid': 'Invalid color scheme JSON',
-  'scheme.exported': 'Copied to clipboard',
+  'scheme.invalid': 'Invalid snapshot JSON, check and retry',
+  'scheme.exported': 'Snapshot copied to clipboard',
+  'savedPresets.title': 'Saved presets',
+  'savedPresets.placeholder': 'Preset name (e.g. Night Glass)',
+  'savedPresets.save': 'Save current',
+  'savedPresets.delete': 'Delete preset',
+  'savedPresets.empty': 'No saved presets yet — save your current palette and opacities to switch anytime',
+  'savedPresets.full': 'Reached the 20 saved presets limit',
   'actions.reset': 'Reset to default',
   'actions.resetMode': 'Reset current mode',
 }
@@ -119,9 +149,14 @@ function emptyWorkspaces() {
   return bindSnapshotSelector(store)
 }
 
-function mount() {
+function mount(options?: { withApplyPatch?: boolean }) {
   const store = createAppearanceRowStore().create()
   const set = vi.fn()
+  const applyPatch = options?.withApplyPatch
+    ? vi.fn((partial: Partial<AppearanceSettings>) => {
+        store.actions.patch(partial)
+      })
+    : undefined
   const setModeRole = vi.fn((mode: ThemeMode, role: AppearanceRole, hex: string) => {
     store.actions.patch({ [mode]: { ...store.getSnapshot().settings[mode], [role]: hex, preset: 'custom' } })
   })
@@ -141,6 +176,7 @@ function mount() {
     actions: store.actions,
     t: (key: string) => COPY[key] ?? key,
     set,
+    ...(applyPatch !== undefined ? { applyPatch } : {}),
     setModeRole,
     setImage,
     setVideo,
@@ -150,7 +186,7 @@ function mount() {
     resetMode,
   }
   render(<AppearanceCustomizerRow {...props} />)
-  return { store, set, setModeRole, setImage, setVideo, applyPreset, applyColors, resetAll, resetMode }
+  return { store, set, applyPatch, setModeRole, setImage, setVideo, applyPreset, applyColors, resetAll, resetMode }
 }
 
 describe('AppearanceCustomizerRow', () => {
@@ -286,15 +322,21 @@ describe('AppearanceCustomizerRow', () => {
     expect(hex.value).toBe('#4176e6')
   })
 
-  it('sliders write their settings fields', () => {
+  it('sliders write their settings fields including bidirectional scrim', () => {
     const b = mount()
     const sliders = document.querySelectorAll('input[type="range"]')
     fireEvent.change(sliders[0]!, { target: { value: '0.5' } })
     expect(b.set).toHaveBeenCalledWith('backgroundOpacity', 0.5)
     fireEvent.change(sliders[1]!, { target: { value: '10' } })
     expect(b.set).toHaveBeenCalledWith('backgroundBlur', 10)
+    fireEvent.change(sliders[2]!, { target: { value: '-0.4' } })
+    expect(b.set).toHaveBeenCalledWith('scrim', -0.4)
+    act(() => { b.store.actions.patch({ scrim: -0.4 }) })
+    expect(screen.getByText('-40%')).toBeDefined()
     fireEvent.change(sliders[2]!, { target: { value: '0.4' } })
     expect(b.set).toHaveBeenCalledWith('scrim', 0.4)
+    act(() => { b.store.actions.patch({ scrim: 0.4 }) })
+    expect(screen.getByText('+40%')).toBeDefined()
     fireEvent.change(sliders[4]!, { target: { value: '0.7' } })
     expect(b.set).toHaveBeenCalledWith('sidebarAlpha', 0.7)
     fireEvent.change(sliders[5]!, { target: { value: '0.85' } })
@@ -413,8 +455,8 @@ describe('AppearanceCustomizerRow', () => {
 
   it('scheme import parses the pasted JSON and applies colors in one batch', () => {
     const b = mount()
-    fireEvent.click(screen.getByRole('button', { name: 'Import colors' }))
-    const textarea = screen.getByPlaceholderText('Paste an exported color scheme JSON…')
+    fireEvent.click(screen.getByRole('button', { name: 'Import snapshot' }))
+    const textarea = screen.getByPlaceholderText('Paste an exported snapshot or color scheme JSON…')
     fireEvent.change(textarea, {
       target: { value: JSON.stringify({ version: 1, colors: { accent: '#112233', background: '#445566' } }) },
     })
@@ -424,13 +466,155 @@ describe('AppearanceCustomizerRow', () => {
 
   it('scheme import keeps the panel open and flags invalid JSON', () => {
     const b = mount()
-    fireEvent.click(screen.getByRole('button', { name: 'Import colors' }))
-    const textarea = screen.getByPlaceholderText('Paste an exported color scheme JSON…')
+    fireEvent.click(screen.getByRole('button', { name: 'Import snapshot' }))
+    const textarea = screen.getByPlaceholderText('Paste an exported snapshot or color scheme JSON…')
     fireEvent.change(textarea, { target: { value: '{not json' } })
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
     expect(b.applyColors).not.toHaveBeenCalled()
-    expect(screen.getByText('Invalid color scheme JSON')).toBeDefined()
-    expect(screen.getByPlaceholderText('Paste an exported color scheme JSON…')).toBeDefined()
+    expect(screen.getByText('Invalid snapshot JSON, check and retry')).toBeDefined()
+    expect(screen.getByPlaceholderText('Paste an exported snapshot or color scheme JSON…')).toBeDefined()
+  })
+
+  it('background fit toggle switches between Cover and Contain', () => {
+    const b = mount()
+    const coverBtn = screen.getByRole('radio', { name: 'Cover' })
+    const containBtn = screen.getByRole('radio', { name: 'Contain' })
+    expect(coverBtn.getAttribute('aria-checked')).toBe('true')
+    expect(containBtn.getAttribute('aria-checked')).toBe('false')
+
+    fireEvent.click(containBtn)
+    expect(b.set).toHaveBeenCalledWith('backgroundFit', 'contain')
+    act(() => { b.store.actions.patch({ backgroundFit: 'contain' }) })
+    expect(containBtn.getAttribute('aria-checked')).toBe('true')
+    expect(coverBtn.getAttribute('aria-checked')).toBe('false')
+  })
+
+  it('3x3 focal point grid updates both X and Y coordinates atomically and falls back to set', () => {
+    const b = mount({ withApplyPatch: true })
+    const centerCell = screen.getByRole('radio', { name: 'Center' })
+    expect(centerCell.getAttribute('aria-checked')).toBe('true')
+
+    const topLeftCell = screen.getByRole('radio', { name: 'Top left' })
+    fireEvent.click(topLeftCell)
+    expect(b.applyPatch).toHaveBeenCalledWith({ backgroundPositionX: 0, backgroundPositionY: 0 })
+    expect(topLeftCell.getAttribute('aria-checked')).toBe('true')
+
+    cleanup()
+    const fallback = mount()
+    fireEvent.click(screen.getByRole('radio', { name: 'Bottom right' }))
+    expect(fallback.set).toHaveBeenCalledWith('backgroundPositionX', 100)
+    expect(fallback.set).toHaveBeenCalledWith('backgroundPositionY', 100)
+  })
+
+  it('material preset chips apply all 7 surface tokens and reflect active match', () => {
+    const b = mount({ withApplyPatch: true })
+    const solidChip = screen.getByRole('button', { name: 'Solid' })
+    const frostedChip = screen.getByRole('button', { name: 'Frosted' })
+    const translucentChip = screen.getByRole('button', { name: 'Translucent' })
+
+    expect(solidChip.getAttribute('aria-pressed')).toBe('true')
+    expect(frostedChip.getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(frostedChip)
+    expect(b.applyPatch).toHaveBeenCalledWith({
+      ...MATERIAL_PRESETS.frosted,
+      sidebarOpaque: false,
+    })
+    expect(frostedChip.getAttribute('aria-pressed')).toBe('true')
+    expect(solidChip.getAttribute('aria-pressed')).toBe('false')
+
+    fireEvent.click(translucentChip)
+    expect(b.applyPatch).toHaveBeenCalledWith({
+      ...MATERIAL_PRESETS.translucent,
+      sidebarOpaque: false,
+    })
+    expect(translucentChip.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('v2 snapshot import applies light, dark, and visual alphas atomically via applyPatch', () => {
+    const b = mount({ withApplyPatch: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Import snapshot' }))
+    const textarea = screen.getByPlaceholderText('Paste an exported snapshot or color scheme JSON…')
+    const snapshot = {
+      version: 2,
+      colors: { accent: '#112233' },
+      light: { accent: '#224466', background: '#f5f7fa' },
+      dark: { accent: '#88aaff', background: '#101218' },
+      appearance: {
+        surfaceAlpha: 0.72,
+        sidebarAlpha: 0.78,
+        scrim: -0.3,
+        backgroundFit: 'contain',
+        backgroundPositionX: 0,
+        backgroundPositionY: 50,
+      },
+    }
+    fireEvent.change(textarea, { target: { value: JSON.stringify(snapshot) } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+
+    expect(b.applyPatch).toHaveBeenCalledTimes(1)
+    expect(b.applyPatch).toHaveBeenCalledWith(expect.objectContaining({
+      surfaceAlpha: 0.72,
+      sidebarAlpha: 0.78,
+      scrim: -0.3,
+      backgroundFit: 'contain',
+      backgroundPositionX: 0,
+      backgroundPositionY: 50,
+      preset: 'custom',
+      light: expect.objectContaining({ accent: '#224466', background: '#f5f7fa', preset: 'custom' }),
+      dark: expect.objectContaining({ accent: '#88aaff', background: '#101218', preset: 'custom' }),
+    }))
+  })
+
+  it('local named presets can be saved, protected from IME Enter, applied, and deleted', () => {
+    const b = mount({ withApplyPatch: true })
+    expect(screen.getByText('No saved presets yet — save your current palette and opacities to switch anytime')).toBeDefined()
+
+    const nameInput = screen.getByPlaceholderText('Preset name (e.g. Night Glass)') as HTMLInputElement
+    const saveBtn = screen.getByRole('button', { name: 'Save current' }) as HTMLButtonElement
+    expect(saveBtn.disabled).toBe(true)
+
+    act(() => {
+      b.store.actions.patch({
+        surfaceAlpha: 0.6,
+        scrim: -0.25,
+        light: { ...b.store.getSnapshot().settings.light, accent: '#223344', preset: 'custom' },
+        dark: { ...b.store.getSnapshot().settings.dark, accent: '#556677', preset: 'custom' },
+      })
+    })
+
+    // IME composition Enter must NOT submit
+    fireEvent.change(nameInput, { target: { value: 'Night Glass' } })
+    expect(saveBtn.disabled).toBe(false)
+    fireEvent.keyDown(nameInput, { key: 'Enter', isComposing: true })
+    expect(loadSavedPresets()).toHaveLength(0)
+
+    // Real Enter submits and clears input
+    fireEvent.keyDown(nameInput, { key: 'Enter', isComposing: false })
+    expect(loadSavedPresets()).toHaveLength(1)
+    expect(nameInput.value).toBe('')
+    expect(screen.getByRole('button', { name: 'Night Glass' })).toBeDefined()
+
+    // Mutate current settings then click saved preset chip to restore atomically
+    act(() => {
+      b.store.actions.patch({ surfaceAlpha: 1, scrim: 0 })
+    })
+    b.applyPatch!.mockClear()
+    fireEvent.click(screen.getByRole('button', { name: 'Night Glass' }))
+    expect(b.applyPatch).toHaveBeenCalledTimes(1)
+    expect(b.applyPatch).toHaveBeenCalledWith(expect.objectContaining({
+      surfaceAlpha: 0.6,
+      scrim: -0.25,
+      preset: 'custom',
+      light: expect.objectContaining({ accent: '#223344', preset: 'custom' }),
+      dark: expect.objectContaining({ accent: '#556677', preset: 'custom' }),
+    }))
+
+    // Delete the saved preset
+    fireEvent.click(screen.getByRole('button', { name: 'Delete preset: Night Glass' }))
+    expect(screen.queryByRole('button', { name: 'Night Glass' })).toBeNull()
+    expect(loadSavedPresets()).toHaveLength(0)
+    expect(localStorage.getItem(SAVED_PRESETS_KEY)).toBe(JSON.stringify({ version: 1, items: [] }))
   })
 
   it('mode selector tabs switch between light and dark presets and palettes', () => {

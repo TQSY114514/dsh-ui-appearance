@@ -14,7 +14,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  APPEARANCE_ROLES, LOW_POWER_MODES,
+  APPEARANCE_ROLES, BACKGROUND_FITS, LOW_POWER_MODES,
   type AppearanceRole, type AppearanceSettings, type ThemeMode,
 } from '../appearance-settings.ts'
 import { formatHex, isHexColor, parseHex } from './color.ts'
@@ -22,7 +22,14 @@ import { ACCEPTED_IMAGE_TYPES, derivePalette, MAX_INPUT_BYTES, prepareImage } fr
 import { getImage, saveImage } from './image-store.ts'
 import { ACCEPTED_VIDEO_TYPES, isVideoFile, MAX_VIDEO_BYTES, saveVideo } from './video-store.ts'
 import { classifyUrl, loadImageFromUrl, loadVideoFromUrl, urlToName, UrlLoadFailure, type UrlLoadError } from './url-load.ts'
-import { exportColorScheme, parseColorScheme } from './color-scheme.ts'
+import {
+  exportColorScheme, MATERIAL_PRESETS, parseColorScheme,
+  type AppearanceVisualSettings, type MaterialPresetId, type MaterialPresetValues,
+} from './color-scheme.ts'
+import {
+  deleteSavedPreset, loadSavedPresets, MAX_PRESET_NAME_LENGTH, MAX_SAVED_PRESETS,
+  saveNamedPreset, type SavedPreset,
+} from './saved-presets.ts'
 import {
   LIGHT_PRESETS, DARK_PRESETS,
   BACKGROUND_BLUR_MAX, EMPHASIS_ALPHA_MAX, EMPHASIS_ALPHA_MIN, GLASS_BLUR_MAX,
@@ -120,6 +127,26 @@ function MoonIcon() {
       <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
     </svg>
   )
+}
+
+/** 3x3 focal point percentage stops for background media positioning. */
+const FOCAL_STOPS = [0, 50, 100] as const
+
+/** Material preset chip order in the Interface section. */
+const MATERIAL_PRESET_IDS: readonly MaterialPresetId[] = ['solid', 'frosted', 'translucent']
+
+const MATERIAL_PRESET_FIELDS: ReadonlyArray<keyof MaterialPresetValues> = [
+  'surfaceAlpha',
+  'sidebarAlpha',
+  'modalAlpha',
+  'popoverAlpha',
+  'inputAlpha',
+  'codeAlpha',
+  'glassBlur',
+]
+
+function isMaterialPresetActive(settings: AppearanceSettings, values: MaterialPresetValues): boolean {
+  return MATERIAL_PRESET_FIELDS.every(field => Math.abs(settings[field] - values[field]) < 1e-6)
 }
 
 /** Freeze host transitions while a control is being dragged so rapid token
@@ -283,7 +310,7 @@ function BackgroundThumb(props: { token: string }) {
  * @returns the row element tree.
  */
 export function AppearanceCustomizerRow({
-  t, useStore, set, setModeRole, setImage, setVideo,
+  t, useStore, set, applyPatch, setModeRole, setImage, setVideo,
   applyModePreset, applyModeColors, resetMode,
   applyPreset, applyColors, resetAll,
 }: AppearanceCustomizerComponentProps) {
@@ -301,6 +328,8 @@ export function AppearanceCustomizerRow({
   const [schemeDraft, setSchemeDraft] = useState('')
   const [schemeError, setSchemeError] = useState(false)
   const [exported, setExported] = useState(false)
+  const [savedPresets, setSavedPresets] = useState<SavedPreset[]>(() => loadSavedPresets())
+  const [presetName, setPresetName] = useState('')
   const exportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const videoRef = useRef<HTMLInputElement | null>(null)
@@ -511,33 +540,98 @@ export function AppearanceCustomizerRow({
       setSchemeError(true)
     }
   }
+  const applySnapshotPayload = (payload: {
+    light?: Partial<Record<AppearanceRole, string>>
+    dark?: Partial<Record<AppearanceRole, string>>
+    colors?: Partial<Record<AppearanceRole, string>>
+    appearance?: Partial<AppearanceVisualSettings>
+  }): void => {
+    const hasDual = payload.light !== undefined && payload.dark !== undefined
+    if (applyPatch && (payload.appearance !== undefined || hasDual)) {
+      const patch: Partial<AppearanceSettings> = {
+        ...(payload.appearance ?? {}),
+      }
+      if (hasDual) {
+        patch.light = { ...settings.light, ...payload.light, preset: 'custom' }
+        patch.dark = { ...settings.dark, ...payload.dark, preset: 'custom' }
+        patch.preset = 'custom'
+      } else if (payload.colors !== undefined && Object.keys(payload.colors).length > 0) {
+        patch[activeMode] = { ...currentModeTheme, ...payload.colors, preset: 'custom' }
+        patch.preset = 'custom'
+      }
+      applyPatch(patch)
+      return
+    }
+    if (hasDual) {
+      if (applyModeColors) {
+        applyModeColors('light', payload.light!)
+        applyModeColors('dark', payload.dark!)
+      } else {
+        applyColors(payload.dark!)
+      }
+    } else if (payload.colors !== undefined && Object.keys(payload.colors).length > 0) {
+      if (applyModeColors) {
+        applyModeColors(activeMode, payload.colors)
+      } else {
+        applyColors(payload.colors)
+      }
+    }
+    if (payload.appearance !== undefined) {
+      for (const [field, value] of Object.entries(payload.appearance)) {
+        if (value !== undefined) {
+          set(field as keyof AppearanceSettings, value)
+        }
+      }
+    }
+  }
   const doImport = (): void => {
     setSchemeError(false)
     try {
       const parsed = parseColorScheme(schemeDraft)
-      if (parsed.light !== undefined && parsed.dark !== undefined) {
-        if (applyModeColors) {
-          applyModeColors('light', parsed.light)
-          applyModeColors('dark', parsed.dark)
-        } else {
-          applyColors(parsed.dark)
-        }
-      } else {
-        const roleColors: Partial<Record<AppearanceRole, string>> = {}
-        for (const role of APPEARANCE_ROLES) {
-          if (parsed[role] !== undefined) roleColors[role] = parsed[role]
-        }
-        if (applyModeColors) {
-          applyModeColors(activeMode, roleColors)
-        } else {
-          applyColors(roleColors)
-        }
+      const roleColors: Partial<Record<AppearanceRole, string>> = {}
+      for (const role of APPEARANCE_ROLES) {
+        if (parsed[role] !== undefined) roleColors[role] = parsed[role]
       }
+      applySnapshotPayload({
+        light: parsed.light,
+        dark: parsed.dark,
+        colors: roleColors,
+        appearance: parsed.appearance,
+      })
       setSchemeOpen(false)
       setSchemeDraft('')
     } catch {
       setSchemeError(true)
     }
+  }
+  const trimmedPresetName = presetName.trim()
+  const isDuplicatePresetName = savedPresets.some(
+    preset => preset.name.toLowerCase() === trimmedPresetName.toLowerCase(),
+  )
+  const isPresetsFull = savedPresets.length >= MAX_SAVED_PRESETS
+  const canSavePreset = trimmedPresetName !== '' && (!isPresetsFull || isDuplicatePresetName)
+  const saveCurrentPreset = (): void => {
+    if (!canSavePreset) return
+    const next = saveNamedPreset(presetName, settings)
+    setSavedPresets(next)
+    setPresetName('')
+  }
+  const applyMaterialPreset = (values: MaterialPresetValues): void => {
+    if (applyPatch) {
+      applyPatch({ ...values, sidebarOpaque: values.sidebarAlpha === 1 })
+      return
+    }
+    for (const field of MATERIAL_PRESET_FIELDS) {
+      set(field, values[field])
+    }
+  }
+  const setFocalPosition = (x: number, y: number): void => {
+    if (applyPatch) {
+      applyPatch({ backgroundPositionX: x, backgroundPositionY: y })
+      return
+    }
+    set('backgroundPositionX', x)
+    set('backgroundPositionY', y)
   }
 
   return (
@@ -743,17 +837,78 @@ export function AppearanceCustomizerRow({
             <Slider
               label={t('background.scrim')}
               value={settings.scrim}
-              min={0}
+              min={-1}
               max={1}
               step={0.05}
-              format={value => `${Math.round(value * 100)}%`}
+              format={value => (value === 0 ? '0%' : `${value > 0 ? '+' : ''}${Math.round(value * 100)}%`)}
               onChange={value => { set('scrim', value) }}
             />
             <div className={css.hint}>{t('background.scrimHint')}</div>
+            <div className={css.controlRow}>
+              <span className={css.controlLabel}>{t('background.fit')}</span>
+              <div className={css.segmented} role="radiogroup" aria-label={t('background.fit')}>
+                {BACKGROUND_FITS.map(fit => (
+                  <button
+                    key={fit}
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.backgroundFit === fit}
+                    className={clsx(css.segmentedBtn, settings.backgroundFit === fit && css.segmentedBtnActive)}
+                    onClick={() => { set('backgroundFit', fit) }}
+                  >
+                    {fit === 'cover' ? t('background.fitCover') : t('background.fitContain')}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className={css.controlRow}>
+              <span className={css.controlLabel}>{t('background.position')}</span>
+              <div className={css.focalGrid} role="radiogroup" aria-label={t('background.position')}>
+                {FOCAL_STOPS.flatMap(y => FOCAL_STOPS.map(x => {
+                  const active = settings.backgroundPositionX === x && settings.backgroundPositionY === y
+                  const label = t(`background.pos.${x}-${y}` as AppearanceKey)
+                  return (
+                    <button
+                      key={`${x}-${y}`}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      aria-label={label}
+                      title={label}
+                      className={clsx(css.focalCell, active && css.focalCellActive)}
+                      onClick={() => { setFocalPosition(x, y) }}
+                    >
+                      <span className={css.focalDot} aria-hidden="true" />
+                    </button>
+                  )
+                }))}
+              </div>
+            </div>
+            <div className={css.hint}>{t('background.posHint')}</div>
           </div>
 
           <div className={css.section}>
             <div className={css.sectionTitle}>{t('surface.title')}</div>
+            <div className={css.controlRow}>
+              <span className={css.controlLabel}>{t('surface.material')}</span>
+              <div className={css.chipRow} role="group" aria-label={t('surface.material')}>
+                {MATERIAL_PRESET_IDS.map(id => {
+                  const values = MATERIAL_PRESETS[id]
+                  const active = isMaterialPresetActive(settings, values)
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={clsx(css.chip, active && css.chipSelected)}
+                      aria-pressed={active}
+                      onClick={() => { applyMaterialPreset(values) }}
+                    >
+                      {t(`material.${id}` as AppearanceKey)}
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
             <div className={css.lowPowerRow}>
               <span className={css.lowPowerLabel}>{t('lowPower.title')}</span>
               <div className={css.segmented} role="radiogroup" aria-label={t('lowPower.title')}>
@@ -892,6 +1047,61 @@ export function AppearanceCustomizerRow({
                 </div>
               </div>
             )}
+            <div className={css.savedPresetsBlock}>
+              <div className={css.sectionTitle}>{t('savedPresets.title')}</div>
+              <div className={css.presetSaveRow}>
+                <input
+                  type="text"
+                  className={css.presetInput}
+                  aria-label={t('savedPresets.title')}
+                  placeholder={t('savedPresets.placeholder')}
+                  maxLength={MAX_PRESET_NAME_LENGTH}
+                  value={presetName}
+                  onChange={event => { setPresetName(event.target.value) }}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' && !event.nativeEvent?.isComposing) {
+                      event.preventDefault()
+                      saveCurrentPreset()
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className={css.ghostButton}
+                  disabled={!canSavePreset}
+                  onClick={saveCurrentPreset}
+                >
+                  {t('savedPresets.save')}
+                </button>
+              </div>
+              {isPresetsFull && <div className={css.hint}>{t('savedPresets.full')}</div>}
+              {savedPresets.length === 0 ? (
+                <div className={css.hint}>{t('savedPresets.empty')}</div>
+              ) : (
+                <div className={css.savedPresetList} role="group" aria-label={t('savedPresets.title')}>
+                  {savedPresets.map(preset => (
+                    <div key={preset.id} className={css.savedPresetItem}>
+                      <button
+                        type="button"
+                        className={css.savedPresetApply}
+                        onClick={() => { applySnapshotPayload(preset.snapshot) }}
+                      >
+                        {preset.name}
+                      </button>
+                      <button
+                        type="button"
+                        className={css.savedPresetDelete}
+                        aria-label={`${t('savedPresets.delete')}: ${preset.name}`}
+                        title={t('savedPresets.delete')}
+                        onClick={() => { setSavedPresets(deleteSavedPreset(preset.id)) }}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className={css.footer}>

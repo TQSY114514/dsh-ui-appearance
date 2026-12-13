@@ -25,11 +25,14 @@ export const STYLE_ID = 'dsw-appearance-styles'
 const BODY_VARIABLES = [
   '--dsw-appearance-bg-image',
   '--dsw-appearance-bg-opacity',
+  '--dsw-appearance-bg-size',
+  '--dsw-appearance-bg-pos',
   '--dsw-appearance-bg-base-light',
   '--dsw-appearance-bg-base-dark',
   '--dsw-appearance-blur',
   '--dsw-appearance-glass-filter',
   '--dsw-appearance-scrim',
+  '--dsw-appearance-scrim-fill',
   '--dsw-appearance-selection-bg-light',
   '--dsw-appearance-selection-fg-light',
   '--dsw-appearance-selection-bg-dark',
@@ -124,8 +127,8 @@ ${HOST_SELECTORS.darkModeRoot} #${BG_LAYER_ID} {
   position: absolute;
   inset: 0;
   background-repeat: no-repeat;
-  background-position: center;
-  background-size: cover;
+  background-position: var(--dsw-appearance-bg-pos, 50% 50%);
+  background-size: var(--dsw-appearance-bg-size, cover);
   background-image: var(--dsw-appearance-bg-image, none);
   opacity: var(--dsw-appearance-bg-opacity, 1);
   filter: blur(var(--dsw-appearance-blur, 0px));
@@ -138,7 +141,8 @@ ${HOST_SELECTORS.darkModeRoot} #${BG_LAYER_ID} {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: var(--dsw-appearance-bg-size, cover);
+  object-position: var(--dsw-appearance-bg-pos, 50% 50%);
   display: none;
   opacity: var(--dsw-appearance-bg-opacity, 1);
   filter: blur(var(--dsw-appearance-blur, 0px));
@@ -151,16 +155,7 @@ ${HOST_SELECTORS.darkModeRoot} #${BG_LAYER_ID} {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: linear-gradient(
-    rgba(255, 255, 255, var(--dsw-appearance-scrim, 0)) 0%,
-    rgba(255, 255, 255, var(--dsw-appearance-scrim, 0)) 100%
-  );
-}
-${HOST_SELECTORS.darkModeRoot} #${BG_LAYER_ID}::after {
-  background: linear-gradient(
-    rgba(8, 10, 18, var(--dsw-appearance-scrim, 0)) 0%,
-    rgba(8, 10, 18, var(--dsw-appearance-scrim, 0)) 100%
-  );
+  background: var(--dsw-appearance-scrim-fill, transparent);
 }
 /* Windows desktop host frame punch-out (Issue #31):
    In DSH 0.2.0 desktop on Windows, [data-windows-titlebar] adds an opaque
@@ -700,6 +695,13 @@ export class AppearanceApplier {
     // a record key (or legacy inline data URL) and resolves asynchronously.
     void this.syncImage(value.backgroundImage)
     body.style.setProperty('--dsw-appearance-bg-opacity', String(value.backgroundOpacity))
+    body.style.setProperty('--dsw-appearance-bg-size', value.backgroundFit === 'contain' ? 'contain' : 'cover')
+    const clampPercent = (n: unknown): number => (
+      typeof n === 'number' && Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 50
+    )
+    const posX = clampPercent(value.backgroundPositionX)
+    const posY = clampPercent(value.backgroundPositionY)
+    body.style.setProperty('--dsw-appearance-bg-pos', `${posX}% ${posY}%`)
     const resolveRole = (role: 'background' | 'panel'): { light: string; dark: string } => {
       const l = value.light?.[role] || ''
       const d = value.dark?.[role] || ''
@@ -735,7 +737,17 @@ export class AppearanceApplier {
     // layer strictly controlled by backgroundBlur.
     body.style.setProperty('--dsw-mask-blur', `blur(${effectiveGlassBlur}px)`)
     body.style.setProperty('--dsw-menu-backdrop-filter', glassFilter)
-    body.style.setProperty('--dsw-appearance-scrim', String(value.scrim))
+    const rawScrim = typeof value.scrim === 'number' && Number.isFinite(value.scrim)
+      ? Math.min(1, Math.max(-1, value.scrim))
+      : 0
+    const scrim = rawScrim === 0 ? 0 : rawScrim
+    const scrimFill = scrim === 0
+      ? 'transparent'
+      : scrim > 0
+        ? `rgba(255, 255, 255, ${scrim})`
+        : `rgba(8, 10, 18, ${Math.abs(scrim)})`
+    body.style.setProperty('--dsw-appearance-scrim', String(scrim))
+    body.style.setProperty('--dsw-appearance-scrim-fill', scrimFill)
 
     // Modals & Settings Dialog (Issue #37: independent modalAlpha):
     const modalAlpha = typeof value.modalAlpha === 'number' && Number.isFinite(value.modalAlpha)
