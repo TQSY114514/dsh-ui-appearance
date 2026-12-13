@@ -1,7 +1,8 @@
 /** Pure hex color helpers. */
 import { describe, expect, it } from 'vitest'
 import {
-  contrastRatio, formatHex, hexToOklch, isHexColor, mixHex, oklchToHex, parseHex, rgbToOklch, withAlpha,
+  contrastRatio, formatHex, hexToOklch, isHexColor, mixHex, oklchToHex, parseHex, relativeLuminance, rgbToOklch,
+  withAlpha,
 } from '../src/client/color.ts'
 
 describe('isHexColor', () => {
@@ -138,5 +139,19 @@ describe('OKLCH conversions', () => {
     expect(oklchToHex(0.65, 0.12, -30)).toBe(oklchToHex(0.65, 0.12, 330))
     expect(oklchToHex(0.65, 0.12, 390)).toBe(oklchToHex(0.65, 0.12, 30))
   })
-})
 
+  it('uses consistent IEC 61966-2-1 sRGB linear segment at #0a0a0a and guards non-finite rgbToOklch channels', () => {
+    const lum = relativeLuminance('#0a0a0a')
+    const oklch = hexToOklch('#0a0a0a')
+    expect(lum).toBeCloseTo((10 / 255) / 12.92, 10)
+    expect(lum).toBeCloseTo(oklch.l ** 3, 6)
+
+    const nonFinite = rgbToOklch(Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY)
+    expect(nonFinite).toEqual({ l: 0, c: 0, h: 0 })
+    const partialNonFinite = rgbToOklch(Number.NaN, 255, 0)
+    expect(Number.isFinite(partialNonFinite.l)).toBe(true)
+    expect(Number.isFinite(partialNonFinite.c)).toBe(true)
+    expect(Number.isFinite(partialNonFinite.h)).toBe(true)
+    expect(partialNonFinite).toEqual(rgbToOklch(0, 255, 0))
+  })
+})

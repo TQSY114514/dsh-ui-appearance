@@ -15,7 +15,7 @@ import {
 import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import {
   APPEARANCE_ROLES, BACKGROUND_FITS, LOW_POWER_MODES,
-  type AppearanceRole, type AppearanceSettings, type ThemeMode,
+  type AppearanceRole, type AppearanceSettings, type AppearanceSettingsPatch, type ThemeMode,
 } from '../appearance-settings.ts'
 import { formatHex, isHexColor, parseHex } from './color.ts'
 import { ACCEPTED_IMAGE_TYPES, derivePalette, MAX_INPUT_BYTES, prepareImage } from './image.ts'
@@ -28,7 +28,7 @@ import {
 } from './color-scheme.ts'
 import {
   deleteSavedPreset, loadSavedPresets, MAX_PRESET_NAME_LENGTH, MAX_SAVED_PRESETS,
-  saveNamedPreset, type SavedPreset,
+  saveNamedPreset, subscribeSavedPresets, type SavedPreset,
 } from './saved-presets.ts'
 import {
   LIGHT_PRESETS, DARK_PRESETS,
@@ -43,7 +43,7 @@ export interface AppearanceCustomizerInjected {
   /** Update one settings field (optimistic + debounced persistence). */
   set: (field: keyof AppearanceSettings, value: string | number | boolean) => void
   /** Merge a partial settings patch atomically and flush immediately. */
-  applyPatch?: (partial: Partial<AppearanceSettings>) => void
+  applyPatch?: (partial: AppearanceSettingsPatch) => void
   /** Update one role color in a specific mode (light or dark). */
   setModeRole?: (mode: ThemeMode, role: AppearanceRole, value: string) => void
   /** Set or clear the background image (null removes it). */
@@ -330,6 +330,7 @@ export function AppearanceCustomizerRow({
   const [exported, setExported] = useState(false)
   const [savedPresets, setSavedPresets] = useState<SavedPreset[]>(() => loadSavedPresets())
   const [presetName, setPresetName] = useState('')
+  const [presetError, setPresetError] = useState(false)
   const exportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const videoRef = useRef<HTMLInputElement | null>(null)
@@ -337,6 +338,10 @@ export function AppearanceCustomizerRow({
   useEffect(() => () => {
     if (exportTimerRef.current !== null) clearTimeout(exportTimerRef.current)
   }, [])
+
+  useEffect(() => subscribeSavedPresets(items => {
+    setSavedPresets(items)
+  }), [])
 
   const [hostDarkMode, setHostDarkMode] = useState(detectHostDark)
   const currentHostMode: ThemeMode = hostDarkMode ? 'dark' : 'light'
@@ -546,34 +551,47 @@ export function AppearanceCustomizerRow({
     colors?: Partial<Record<AppearanceRole, string>>
     appearance?: Partial<AppearanceVisualSettings>
   }): void => {
-    const hasDual = payload.light !== undefined && payload.dark !== undefined
-    if (applyPatch && (payload.appearance !== undefined || hasDual)) {
-      const patch: Partial<AppearanceSettings> = {
+    const hasLight = payload.light !== undefined
+    const hasDark = payload.dark !== undefined
+    const hasColors = payload.colors !== undefined && Object.keys(payload.colors).length > 0
+    if (applyPatch && (payload.appearance !== undefined || hasLight || hasDark || hasColors)) {
+      const patch: AppearanceSettingsPatch = {
         ...(payload.appearance ?? {}),
       }
-      if (hasDual) {
-        patch.light = { ...settings.light, ...payload.light, preset: 'custom' }
-        patch.dark = { ...settings.dark, ...payload.dark, preset: 'custom' }
-        patch.preset = 'custom'
-      } else if (payload.colors !== undefined && Object.keys(payload.colors).length > 0) {
-        patch[activeMode] = { ...currentModeTheme, ...payload.colors, preset: 'custom' }
+      if (hasLight) {
+        patch.light = { ...payload.light, preset: 'custom' }
+      }
+      if (hasDark) {
+        patch.dark = { ...payload.dark, preset: 'custom' }
+      }
+      if (!hasLight && !hasDark && hasColors) {
+        patch[activeMode] = { ...payload.colors, preset: 'custom' }
+      }
+      if (hasLight || hasDark || hasColors) {
         patch.preset = 'custom'
       }
       applyPatch(patch)
       return
     }
-    if (hasDual) {
+    if (hasLight) {
       if (applyModeColors) {
         applyModeColors('light', payload.light!)
+      } else if (!hasDark) {
+        applyColors(payload.light!)
+      }
+    }
+    if (hasDark) {
+      if (applyModeColors) {
         applyModeColors('dark', payload.dark!)
       } else {
         applyColors(payload.dark!)
       }
-    } else if (payload.colors !== undefined && Object.keys(payload.colors).length > 0) {
+    }
+    if (!hasLight && !hasDark && hasColors) {
       if (applyModeColors) {
-        applyModeColors(activeMode, payload.colors)
+        applyModeColors(activeMode, payload.colors!)
       } else {
-        applyColors(payload.colors)
+        applyColors(payload.colors!)
       }
     }
     if (payload.appearance !== undefined) {
@@ -605,15 +623,21 @@ export function AppearanceCustomizerRow({
     }
   }
   const trimmedPresetName = presetName.trim()
-  const isDuplicatePresetName = savedPresets.some(
-    preset => preset.name.toLowerCase() === trimmedPresetName.toLowerCase(),
+  const normalizedPresetKey = trimmedPresetName.slice(0, MAX_PRESET_NAME_LENGTH).trim().toLowerCase()
+  const isDuplicatePresetName = normalizedPresetKey !== '' && savedPresets.some(
+    preset => preset.name.toLowerCase() === normalizedPresetKey,
   )
   const isPresetsFull = savedPresets.length >= MAX_SAVED_PRESETS
-  const canSavePreset = trimmedPresetName !== '' && (!isPresetsFull || isDuplicatePresetName)
+  const canSavePreset = normalizedPresetKey !== '' && (!isPresetsFull || isDuplicatePresetName)
   const saveCurrentPreset = (): void => {
     if (!canSavePreset) return
-    const next = saveNamedPreset(presetName, settings)
-    setSavedPresets(next)
+    const result = saveNamedPreset(presetName, settings)
+    setSavedPresets(result.items)
+    if (!result.persisted) {
+      setPresetError(true)
+      return
+    }
+    setPresetError(false)
     setPresetName('')
   }
   const applyMaterialPreset = (values: MaterialPresetValues): void => {
@@ -1057,7 +1081,7 @@ export function AppearanceCustomizerRow({
                   placeholder={t('savedPresets.placeholder')}
                   maxLength={MAX_PRESET_NAME_LENGTH}
                   value={presetName}
-                  onChange={event => { setPresetName(event.target.value) }}
+                  onChange={event => { setPresetName(event.target.value); setPresetError(false) }}
                   onKeyDown={event => {
                     if (event.key === 'Enter' && !event.nativeEvent?.isComposing) {
                       event.preventDefault()
@@ -1075,6 +1099,7 @@ export function AppearanceCustomizerRow({
                 </button>
               </div>
               {isPresetsFull && <div className={css.hint}>{t('savedPresets.full')}</div>}
+              {presetError && <div className={css.error} role="alert">{t('savedPresets.storageError')}</div>}
               {savedPresets.length === 0 ? (
                 <div className={css.hint}>{t('savedPresets.empty')}</div>
               ) : (
@@ -1093,7 +1118,11 @@ export function AppearanceCustomizerRow({
                         className={css.savedPresetDelete}
                         aria-label={`${t('savedPresets.delete')}: ${preset.name}`}
                         title={t('savedPresets.delete')}
-                        onClick={() => { setSavedPresets(deleteSavedPreset(preset.id)) }}
+                        onClick={() => {
+                          const result = deleteSavedPreset(preset.id)
+                          setSavedPresets(result.items)
+                          setPresetError(!result.persisted)
+                        }}
                       >
                         ×
                       </button>

@@ -23,13 +23,13 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
   - `AppearanceCustomizerRow.tsx` + `.module.css`：设置面板 UI。
   - `tokens.ts`：`--dsw-*` token 系统覆写（颜色/透明/毛玻璃的核心）。
   - `applier.ts`：把设置应用到 CSS 变量与局部作用域样式。
-  - `color.ts` / `color-scheme.ts`：颜色角计算、深浅色模式适配、壁纸主色提取与配色导入导出。
+  - `color.ts` / `color-scheme.ts`：OKLCH 感知色域转换、颜色角计算、深浅色模式适配、v1/v2 配置快照与材质预设。
   - `blob-db.ts` / `image-store.ts` / `video-store.ts`：图片与视频背景 IndexedDB Blob 存储（上限 200MB，避开 localStorage 配额）。
   - `image.ts` / `url-load.ts`：图片上传预处理、URL 加载分流（按扩展名）。
-  - `settings-store.ts`：设置持久化与状态同步。
+  - `settings-store.ts` / `saved-presets.ts`：设置持久化、状态同步与本地命名预设（localStorage）。
   - `locales.ts`：多语言文案。
 - **invariant** `src/invariant.ts`：插件前置条件/一致性检查（运行时断言）。
-- **构建产物** `lib/`：编译输出（`lib/index.js` + `.d.ts`，`files` 字段只发布 `lib/` 与 `cordis.patch.yml`）。
+- **构建产物** `lib/`：编译输出（`lib/index.js` + `.d.ts`，`files` 字段只发布 `lib/`、`assets/icon.svg` 与 `cordis.patch.yml`）。
 - **宿主注入声明**：`package.json` 的 `dsh.client.inject` 列出所需 `@deepseek-ai/dsh-client-*` 运行时。
 - **文档** `docs/`：截图演示；`CHANGELOG.md`：版本演进；`CONTRIBUTING.md`：贡献指南与反 AI Slop 规范。
 
@@ -64,7 +64,7 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
   - **绝不能在半透明下留静态 hex**：若半透明下悬停态留有实心 hex，鼠标滑过按钮会瞬间闪烁成死白/死黑的实心水泥块（hover snapped opaque regression）。悬停只负责微调明暗（10%~15%），透明度必须严格继承以保证背景壁纸透出。
 - **壁纸色板深浅模式自适应（`derivePalette`）**：
   - 自动提取壁纸主色派生周边角色（背景、面板、输入框、边框）时，必须传入壁纸明暗标志 `isDark`。
-  - 暗色壁纸生成低亮度暗调阶梯（`0.10` / `0.16` / `0.21`）；浅色壁纸必须生成高亮度浅调阶梯（`0.98` / `0.94` / `#ffffff`），严禁把暗夜色板写入浅色模式导致黑底黑字对比度崩溃。
+  - 校准后的 OKLCH 感知亮度阶梯为：暗色模式 `0.19` / `0.24` / `0.29` / `0.40`（`background` / `panel` / `input` / `border`）；浅色模式 `0.985` / `0.955` / `#ffffff` / `0.895`（替代旧 HSL 数值以保证跨色相感知亮度一致）。严禁把暗夜色板写入浅色模式导致黑底黑字对比度崩溃，也注意保持 `image.ts` 现有 OKLCH 阶梯不退回 `0.10` 以免暗成 `#030303`。
 - **组件级毛玻璃与 CSS Backdrop Root / SlotOutlet 陷阱（v0.1.24–v0.1.25）**：
   - **禁止直接给侧边栏容器或输入框卡片本体挂 `backdrop-filter`**：
     - 侧边栏（`[class*="_sidebarCol"]`）内含 Windows 桌面端的 `position: fixed` 标题栏按钮，直接挂 `backdrop-filter` 会生成 fixed 包含块把按钮锁死在侧边栏内；且宿主 `SlotOutlet` 会包裹一层 `<div data-slot="sidebar" style="display: contents">`，必须用 `[class*="_sidebarCol"]::before` 承载毛玻璃，并用 `> :not([data-slot]), > [data-slot] > *` 穿透 `display: contents` 提升内容层级并打孔 `SidebarRoot` 重复底色。

@@ -1629,6 +1629,7 @@ describe('AppearanceApplier', () => {
     const { ctx } = fakeCtx()
     const applier = new AppearanceApplier(ctx)
     const body = document.body
+    const layer = document.getElementById(BG_LAYER_ID)!
     const css = document.getElementById(STYLE_ID)?.textContent ?? ''
 
     // Unified ::after scrim rule (no darkModeRoot override) + fit/position bindings
@@ -1638,8 +1639,10 @@ describe('AppearanceApplier', () => {
     expect(css).toContain('background-size: var(--dsw-appearance-bg-size, cover);')
     expect(css).toContain('object-fit: var(--dsw-appearance-bg-size, cover);')
     expect(css).toContain('object-position: var(--dsw-appearance-bg-pos, 50% 50%);')
+    expect(css).toContain(`#${BG_LAYER_ID}[data-bg-fit="contain"]`)
+    expect(css).toContain('inset: 0;')
 
-    // Negative scrim -> deep veil
+    // Negative scrim -> deep veil, contain -> data-bg-fit="contain"
     applier.apply(full({
       scrim: -0.4,
       backgroundFit: 'contain',
@@ -1650,34 +1653,41 @@ describe('AppearanceApplier', () => {
     expect(body.style.getPropertyValue('--dsw-appearance-scrim-fill')).toBe('rgba(8, 10, 18, 0.4)')
     expect(body.style.getPropertyValue('--dsw-appearance-bg-size')).toBe('contain')
     expect(body.style.getPropertyValue('--dsw-appearance-bg-pos')).toBe('50% 0%')
+    expect(layer.getAttribute('data-bg-fit')).toBe('contain')
 
-    // Zero scrim -> transparent
-    applier.apply(full({ scrim: 0 }))
+    // Zero scrim -> transparent, cover -> data-bg-fit removed
+    applier.apply(full({ scrim: 0, backgroundFit: 'cover' }))
     expect(body.style.getPropertyValue('--dsw-appearance-scrim')).toBe('0')
     expect(body.style.getPropertyValue('--dsw-appearance-scrim-fill')).toBe('transparent')
     expect(body.style.getPropertyValue('--dsw-appearance-bg-size')).toBe('cover')
     expect(body.style.getPropertyValue('--dsw-appearance-bg-pos')).toBe('50% 50%')
+    expect(layer.hasAttribute('data-bg-fit')).toBe(false)
 
     // Positive scrim -> white veil
     applier.apply(full({ scrim: 0.4 }))
     expect(body.style.getPropertyValue('--dsw-appearance-scrim')).toBe('0.4')
     expect(body.style.getPropertyValue('--dsw-appearance-scrim-fill')).toBe('rgba(255, 255, 255, 0.4)')
 
-    // enabled: false retracts all background fit/position/scrim variables
+    // enabled: false retracts all background fit/position/scrim variables and data-bg-fit
+    applier.apply(full({ enabled: true, backgroundFit: 'contain' }))
+    expect(layer.getAttribute('data-bg-fit')).toBe('contain')
     applier.apply(full({ enabled: false, scrim: -0.4, backgroundFit: 'contain', backgroundPositionX: 25, backgroundPositionY: 75 }))
     expect(body.style.getPropertyValue('--dsw-appearance-scrim')).toBe('')
     expect(body.style.getPropertyValue('--dsw-appearance-scrim-fill')).toBe('')
     expect(body.style.getPropertyValue('--dsw-appearance-bg-size')).toBe('')
     expect(body.style.getPropertyValue('--dsw-appearance-bg-pos')).toBe('')
+    expect(layer.hasAttribute('data-bg-fit')).toBe(false)
 
     // Re-enable then dispose() also retracts cleanly
     applier.apply(full({ scrim: 0.4, backgroundFit: 'contain', backgroundPositionX: 50, backgroundPositionY: 0 }))
     expect(body.style.getPropertyValue('--dsw-appearance-bg-size')).toBe('contain')
+    expect(layer.getAttribute('data-bg-fit')).toBe('contain')
     applier.dispose()
     expect(body.style.getPropertyValue('--dsw-appearance-scrim')).toBe('')
     expect(body.style.getPropertyValue('--dsw-appearance-scrim-fill')).toBe('')
     expect(body.style.getPropertyValue('--dsw-appearance-bg-size')).toBe('')
     expect(body.style.getPropertyValue('--dsw-appearance-bg-pos')).toBe('')
+    expect(layer.hasAttribute('data-bg-fit')).toBe(false)
   })
 })
 

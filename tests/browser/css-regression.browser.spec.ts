@@ -943,6 +943,17 @@ describe('Chromium CSS & contrast regressions', () => {
     expect(bgBefore.backgroundPosition).toBe('50% 0%')
     expect(parseRgba(bgAfterLight.backgroundColor)).toEqual({ r: 8, g: 10, b: 18, a: 0.5 })
 
+    const containRect = await page.evaluate((bgId) => {
+      const layer = document.getElementById(bgId)
+      if (!layer) throw new Error('Missing bg layer')
+      const r = layer.getBoundingClientRect()
+      return { left: r.left, top: r.top, width: r.width, height: r.height, iw: window.innerWidth, ih: window.innerHeight }
+    }, BG_LAYER_ID)
+    expect(containRect.left).toBe(0)
+    expect(containRect.top).toBe(0)
+    expect(containRect.width).toBe(containRect.iw)
+    expect(containRect.height).toBe(containRect.ih)
+
     // Video element inside #dsw-appearance-bg[data-video] inherits object-fit & object-position
     await page.evaluate((bgId) => {
       const layer = document.getElementById(bgId)
@@ -955,17 +966,25 @@ describe('Chromium CSS & contrast regressions', () => {
     expect(videoStyles.objectFit).toBe('contain')
     expect(videoStyles.objectPosition).toBe('50% 0%')
 
-    // 2. Dark mode: positive scrim (+0.5 -> white veil)
+    // 2. Dark mode: cover (default) keeps -48px bleed + positive scrim (+0.5 -> white veil)
     await renderFixture(
       page,
       applierBundleCode,
       full({
         backgroundImage: 'data:image/webp;base64,AAAA',
+        backgroundFit: 'cover',
         scrim: 0.5,
       }),
       'dark',
     )
     const bgAfterDark = await readStyles(page, `#${BG_LAYER_ID}`, '::after')
     expect(parseRgba(bgAfterDark.backgroundColor)).toEqual({ r: 255, g: 255, b: 255, a: 0.5 })
+    const coverRect = await page.evaluate((bgId) => {
+      const layer = document.getElementById(bgId)
+      if (!layer) throw new Error('Missing bg layer')
+      const r = layer.getBoundingClientRect()
+      return { left: r.left, top: r.top }
+    }, BG_LAYER_ID)
+    expect(coverRect).toEqual({ left: -48, top: -48 })
   })
 })

@@ -135,8 +135,8 @@ export function buildSnapshotObject(settings: AppearanceSettings): AppearanceSna
   const dark: Partial<Record<AppearanceRole, string>> = {}
   for (const role of APPEARANCE_ROLES) {
     colors[role] = settings.dark?.[role] || settings.light?.[role] || settings[role] || ''
-    light[role] = settings.light?.[role] || settings[role] || ''
-    dark[role] = settings.dark?.[role] || settings[role] || ''
+    light[role] = settings.light !== undefined ? (settings.light[role] || '') : (settings[role] || '')
+    dark[role] = settings.dark !== undefined ? (settings.dark[role] || '') : (settings[role] || '')
   }
 
   const sanitized = sanitizeSettings({
@@ -237,6 +237,9 @@ export function parseColorScheme(json: string): ParsedColorSchemeResult {
     dark?: unknown
     appearance?: unknown
   }
+  if (root.version !== undefined && root.version !== 1 && root.version !== 2) {
+    throw new Error(`unsupported scheme version: ${String(root.version)}`)
+  }
   const rawColors = root.colors
   const rawLight = root.light
   const rawDark = root.dark
@@ -259,7 +262,7 @@ export function parseColorScheme(json: string): ParsedColorSchemeResult {
   const result: ParsedColorSchemeResult = {
     ...parsedColors,
   }
-  if (typeof root.version === 'number' && Number.isFinite(root.version)) {
+  if (root.version !== undefined) {
     result.version = root.version
   }
   if (parsedLight !== undefined) result.light = parsedLight

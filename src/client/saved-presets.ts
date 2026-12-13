@@ -37,12 +37,26 @@ export interface SavedPreset {
   snapshot: AppearanceSnapshotV2
 }
 
-interface SavedPresetsEnvelope {
-  version: 1
+/** Result of a saved-preset mutation (save or delete), reporting whether persistence succeeded. */
+export interface SavedPresetMutationResult {
+  /** Authoritative list of saved presets after the operation (rolled back if persistence failed). */
   items: SavedPreset[]
+  /** Whether the change was persisted to browser localStorage. */
+  persisted: boolean
 }
 
+/** Persisted localStorage envelope for saved presets and delete tombstones. */
+export interface SavedPresetsEnvelope {
+  version: 1
+  items: SavedPreset[]
+  deleted?: Record<string, number>
+}
+
+const MAX_DELETED_TOMBSTONES = 50
 const DEFAULT_VISUAL_SETTINGS: AppearanceVisualSettings = buildSnapshotObject(DEFAULT_SETTINGS).appearance
+
+let cachedEnvelope: SavedPresetsEnvelope = { version: 1, items: [] }
+let lastPersistedRaw: string | null = null
 
 function normalizePresetName(name: string): string {
   return name.trim().slice(0, MAX_PRESET_NAME_LENGTH).trim()
@@ -61,13 +75,14 @@ function sanitizeSnapshot(rawSnapshot: unknown): AppearanceSnapshotV2 | null {
   }
   try {
     const parsed = parseColorScheme(JSON.stringify(rawSnapshot))
+    const hasPerMode = parsed.light !== undefined || parsed.dark !== undefined
     const colors: Partial<Record<AppearanceRole, string>> = {}
     const light: Partial<Record<AppearanceRole, string>> = {}
     const dark: Partial<Record<AppearanceRole, string>> = {}
     for (const role of APPEARANCE_ROLES) {
       const top = parsed[role] ?? ''
-      const lightVal = parsed.light?.[role] ?? top
-      const darkVal = parsed.dark?.[role] ?? top
+      const lightVal = hasPerMode ? (parsed.light?.[role] ?? '') : top
+      const darkVal = hasPerMode ? (parsed.dark?.[role] ?? '') : top
       colors[role] = top || darkVal || lightVal || ''
       light[role] = lightVal
       dark[role] = darkVal
@@ -88,14 +103,42 @@ function sanitizeSnapshot(rawSnapshot: unknown): AppearanceSnapshotV2 | null {
   }
 }
 
-/**
- * Validate and normalize a raw parsed preset list or `{ version, items }` envelope.
- * Drops corrupt entries cleanly, validates every snapshot via `parseColorScheme`,
- * normalizes names, and caps the list to `MAX_SAVED_PRESETS`.
- * @param raw - parsed JSON value from localStorage or foreign source.
- * @returns sanitized list of saved presets.
- */
-export function sanitizeSavedPresets(raw: unknown): SavedPreset[] {
+function pruneDeletedEntries(entries: Array<[string, number]>): Record<string, number> | undefined {
+  if (entries.length === 0) return undefined
+  entries.sort((a, b) => {
+    if (b[1] !== a[1]) return b[1] - a[1]
+    return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0
+  })
+  return Object.fromEntries(entries.slice(0, MAX_DELETED_TOMBSTONES))
+}
+
+function sanitizeDeletedMap(raw: unknown): Record<string, number> | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return undefined
+  }
+  const entries: Array<[string, number]> = []
+  for (const [id, ts] of Object.entries(raw)) {
+    if (id.trim().length === 0) continue
+    if (id === '__proto__' || id === 'constructor' || id === 'prototype') continue
+    if (typeof ts !== 'number' || !Number.isFinite(ts)) continue
+    entries.push([id, ts])
+  }
+  return pruneDeletedEntries(entries)
+}
+
+function buildEnvelope(items: SavedPreset[], deleted?: Record<string, number>): SavedPresetsEnvelope {
+  const prunedDeleted = deleted ? sanitizeDeletedMap(deleted) : undefined
+  if (prunedDeleted === undefined) {
+    return { version: 1, items }
+  }
+  return { version: 1, items, deleted: prunedDeleted }
+}
+
+function cloneEnvelope(env: SavedPresetsEnvelope): SavedPresetsEnvelope {
+  return buildEnvelope([...env.items], env.deleted ? { ...env.deleted } : undefined)
+}
+
+function sanitizePresetEntries(raw: unknown): SavedPreset[] {
   let rawItems: unknown[]
   if (Array.isArray(raw)) {
     rawItems = raw
@@ -107,7 +150,6 @@ export function sanitizeSavedPresets(raw: unknown): SavedPreset[] {
 
   const sanitized: SavedPreset[] = []
   for (const entry of rawItems) {
-    if (sanitized.length >= MAX_SAVED_PRESETS) break
     if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue
     const record = entry as {
       id?: unknown
@@ -134,28 +176,249 @@ export function sanitizeSavedPresets(raw: unknown): SavedPreset[] {
   return sanitized
 }
 
-function persistSavedPresets(items: SavedPreset[]): void {
+/**
+ * Validate and normalize a raw parsed preset list or `{ version, items }` envelope.
+ * Drops corrupt entries cleanly, validates every snapshot via `parseColorScheme`,
+ * normalizes names, and caps the list to `MAX_SAVED_PRESETS`.
+ * @param raw - parsed JSON value from localStorage or foreign source.
+ * @returns sanitized list of saved presets.
+ */
+export function sanitizeSavedPresets(raw: unknown): SavedPreset[] {
+  return sanitizePresetEntries(raw).slice(0, MAX_SAVED_PRESETS)
+}
+
+function presetTimestampOrder(a: SavedPreset, b: SavedPreset): number {
+  if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+}
+
+/**
+ * Pure deterministic LWW-Element-Set merge between two preset envelopes.
+ * Collects maximum tombstones, resolves per-id updates by `updatedAt`, drops
+ * items shadowed by a tombstone (`deleted[id] >= item.updatedAt`), deduplicates
+ * case-insensitive name conflicts deterministically, sorts descending by
+ * `updatedAt`, caps items to `MAX_SAVED_PRESETS`, and prunes tombstones to 50.
+ * @param local - local preset envelope.
+ * @param remote - remote preset envelope.
+ * @returns merged canonical preset envelope.
+ */
+export function mergeSavedPresetEnvelopes(
+  local: SavedPresetsEnvelope,
+  remote: SavedPresetsEnvelope,
+): SavedPresetsEnvelope {
+  const deletedMap = new Map<string, number>()
+  for (const source of [local.deleted, remote.deleted]) {
+    if (!source) continue
+    for (const [id, ts] of Object.entries(source)) {
+      if (id.trim().length === 0) continue
+      if (id === '__proto__' || id === 'constructor' || id === 'prototype') continue
+      if (typeof ts !== 'number' || !Number.isFinite(ts)) continue
+      const prev = deletedMap.get(id)
+      if (prev === undefined || ts > prev) {
+        deletedMap.set(id, ts)
+      }
+    }
+  }
+  const mergedDeleted = pruneDeletedEntries([...deletedMap.entries()])
+
+  const byId = new Map<string, SavedPreset>()
+  for (const item of [...local.items, ...remote.items]) {
+    const existing = byId.get(item.id)
+    if (!existing || item.updatedAt > existing.updatedAt) {
+      byId.set(item.id, item)
+    } else if (item.updatedAt === existing.updatedAt && JSON.stringify(item) > JSON.stringify(existing)) {
+      byId.set(item.id, item)
+    }
+  }
+
+  const alive: SavedPreset[] = []
+  for (const item of byId.values()) {
+    const deletedAt = deletedMap.get(item.id)
+    if (deletedAt !== undefined && deletedAt >= item.updatedAt) {
+      continue
+    }
+    alive.push(item)
+  }
+
+  alive.sort(presetTimestampOrder)
+  const seenNames = new Set<string>()
+  const deduped: SavedPreset[] = []
+  for (const item of alive) {
+    const nameKey = item.name.toLowerCase()
+    if (seenNames.has(nameKey)) continue
+    seenNames.add(nameKey)
+    deduped.push(item)
+    if (deduped.length >= MAX_SAVED_PRESETS) break
+  }
+
+  return buildEnvelope(deduped, mergedDeleted)
+}
+
+function parseEnvelope(raw: string): SavedPresetsEnvelope {
   try {
-    if (typeof localStorage === 'undefined') return
-    const payload: SavedPresetsEnvelope = { version: 1, items }
-    localStorage.setItem(SAVED_PRESETS_KEY, JSON.stringify(payload))
+    const parsed: unknown = JSON.parse(raw)
+    const items = sanitizePresetEntries(parsed)
+    let deleted: Record<string, number> | undefined
+    if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) {
+      deleted = sanitizeDeletedMap((parsed as { deleted?: unknown }).deleted)
+    }
+    return buildEnvelope(items, deleted)
   } catch {
-    // Storage quota exceeded or restricted; return updated in-memory list safely.
+    return { version: 1, items: [] }
+  }
+}
+
+function canonicalEnvelopeString(env: SavedPresetsEnvelope): string {
+  const sortedDeleted = env.deleted
+    ? Object.fromEntries(
+        Object.entries(env.deleted).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)),
+      )
+    : undefined
+  return JSON.stringify(
+    sortedDeleted && Object.keys(sortedDeleted).length > 0
+      ? { version: 1, items: env.items, deleted: sortedDeleted }
+      : { version: 1, items: env.items },
+  )
+}
+
+function envelopesEqual(a: SavedPresetsEnvelope, b: SavedPresetsEnvelope): boolean {
+  return canonicalEnvelopeString(a) === canonicalEnvelopeString(b)
+}
+
+function getMaxTimestamp(env: SavedPresetsEnvelope): number {
+  let max = 0
+  for (const item of env.items) {
+    if (Number.isFinite(item.updatedAt) && item.updatedAt > max) {
+      max = item.updatedAt
+    }
+  }
+  if (env.deleted) {
+    for (const ts of Object.values(env.deleted)) {
+      if (Number.isFinite(ts) && ts > max) {
+        max = ts
+      }
+    }
+  }
+  return max
+}
+
+function persistSavedPresets(envelope: SavedPresetsEnvelope): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false
+    const clean = buildEnvelope(envelope.items, envelope.deleted)
+    const serialized = JSON.stringify(clean)
+    localStorage.setItem(SAVED_PRESETS_KEY, serialized)
+    cachedEnvelope = clean
+    lastPersistedRaw = serialized
+    return true
+  } catch {
+    return false
+  }
+}
+
+function syncEnvelopeFromStorage(): SavedPresetsEnvelope {
+  try {
+    if (typeof localStorage === 'undefined') return cachedEnvelope
+    const raw = localStorage.getItem(SAVED_PRESETS_KEY)
+    if (raw === null) {
+      cachedEnvelope = { version: 1, items: [] }
+      lastPersistedRaw = null
+      return cachedEnvelope
+    }
+    if (raw === lastPersistedRaw) {
+      return cachedEnvelope
+    }
+    const remote = parseEnvelope(raw)
+    const merged = mergeSavedPresetEnvelopes(cachedEnvelope, remote)
+    cachedEnvelope = merged
+    if (envelopesEqual(merged, remote)) {
+      lastPersistedRaw = raw
+    }
+    return merged
+  } catch {
+    return cachedEnvelope
   }
 }
 
 /**
- * Load saved presets from localStorage, tolerating missing, unreadable, or corrupt data.
+ * Load saved presets from localStorage, tolerating missing, unreadable, or corrupt data
+ * while merging any concurrent remote updates with the in-memory envelope.
  * @returns sanitized list of saved presets.
  */
 export function loadSavedPresets(): SavedPreset[] {
   try {
     if (typeof localStorage === 'undefined') return []
     const raw = localStorage.getItem(SAVED_PRESETS_KEY)
-    if (raw === null) return []
-    return sanitizeSavedPresets(JSON.parse(raw))
+    if (raw === null) {
+      cachedEnvelope = { version: 1, items: [] }
+      lastPersistedRaw = null
+      return []
+    }
+    if (raw === lastPersistedRaw) {
+      return cachedEnvelope.items
+    }
+    const remote = parseEnvelope(raw)
+    const merged = mergeSavedPresetEnvelopes(cachedEnvelope, remote)
+    cachedEnvelope = merged
+    if (envelopesEqual(merged, remote)) {
+      lastPersistedRaw = raw
+    }
+    return merged.items
   } catch {
     return []
+  }
+}
+
+/**
+ * Reconcile the cached envelope with localStorage using LWW-Element-Set merge,
+ * writing back to storage only when the merged result differs canonically from remote.
+ * @returns converged list of saved presets.
+ */
+export function reconcileSavedPresets(): SavedPreset[] {
+  try {
+    if (typeof localStorage === 'undefined') return []
+    const raw = localStorage.getItem(SAVED_PRESETS_KEY)
+    if (raw === null) {
+      cachedEnvelope = { version: 1, items: [] }
+      lastPersistedRaw = null
+      return []
+    }
+    if (raw === lastPersistedRaw) {
+      return cachedEnvelope.items
+    }
+    const remote = parseEnvelope(raw)
+    const merged = mergeSavedPresetEnvelopes(cachedEnvelope, remote)
+    if (!envelopesEqual(merged, remote)) {
+      if (!persistSavedPresets(merged)) {
+        cachedEnvelope = merged
+      }
+    } else {
+      cachedEnvelope = merged
+      lastPersistedRaw = raw
+    }
+    return merged.items
+  } catch {
+    return cachedEnvelope.items
+  }
+}
+
+/**
+ * Subscribe to cross-tab `storage` updates on `SAVED_PRESETS_KEY` (or storage clear),
+ * reconciling concurrent changes before invoking `onChange`.
+ * @param onChange - callback receiving the reconciled preset list.
+ * @returns unsubscribe function.
+ */
+export function subscribeSavedPresets(onChange: (items: SavedPreset[]) => void): () => void {
+  if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
+    return () => {}
+  }
+  const listener = (event: StorageEvent): void => {
+    if (event.key !== null && event.key !== SAVED_PRESETS_KEY) return
+    onChange(reconcileSavedPresets())
+  }
+  window.addEventListener('storage', listener)
+  return () => {
+    window.removeEventListener('storage', listener)
   }
 }
 
@@ -163,55 +426,85 @@ export function loadSavedPresets(): SavedPreset[] {
  * Save or overwrite a named preset from the current appearance settings.
  * Trims and caps names at `MAX_PRESET_NAME_LENGTH` (32), ignores empty names,
  * overwrites existing presets matching case-insensitively, caps the list at
- * `MAX_SAVED_PRESETS` (20), and safely catches storage quota errors.
+ * `MAX_SAVED_PRESETS` (20), and rolls back cleanly on storage quota errors.
  * @param name - user-entered preset name.
  * @param settings - current appearance settings to snapshot.
- * @returns updated list of saved presets.
+ * @returns authoritative preset list and whether persistence succeeded.
  */
-export function saveNamedPreset(name: string, settings: AppearanceSettings): SavedPreset[] {
-  const current = loadSavedPresets()
+export function saveNamedPreset(name: string, settings: AppearanceSettings): SavedPresetMutationResult {
+  const current = syncEnvelopeFromStorage()
   const normalizedName = normalizePresetName(name)
-  if (normalizedName.length === 0) return current
-
-  const snapshot = buildSnapshotObject(settings)
-  const now = Date.now()
-  const targetKey = normalizedName.toLowerCase()
-  const existingIndex = current.findIndex((item) => item.name.toLowerCase() === targetKey)
-
-  let next: SavedPreset[]
-  if (existingIndex >= 0) {
-    const existing = current[existingIndex]
-    const updated: SavedPreset = {
-      id: existing.id,
-      name: normalizedName,
-      updatedAt: now,
-      snapshot,
-    }
-    next = [updated, ...current.filter((_, index) => index !== existingIndex)]
-  } else {
-    const created: SavedPreset = {
-      id: generatePresetId(),
-      name: normalizedName,
-      updatedAt: now,
-      snapshot,
-    }
-    next = [created, ...current].slice(0, MAX_SAVED_PRESETS)
+  if (normalizedName.length === 0) {
+    return { items: current.items, persisted: true }
   }
 
-  persistSavedPresets(next)
-  return next
+  const prevEnvelope = cloneEnvelope(current)
+  const prevRaw = lastPersistedRaw
+  const snapshot = buildSnapshotObject(settings)
+  const now = Math.max(Date.now(), getMaxTimestamp(current) + 1)
+  const targetKey = normalizedName.toLowerCase()
+  const existingIndex = current.items.findIndex((item) => item.name.toLowerCase() === targetKey)
+
+  let targetId: string
+  let nextItems: SavedPreset[]
+  if (existingIndex >= 0) {
+    const existing = current.items[existingIndex]
+    targetId = existing.id
+    const updated: SavedPreset = {
+      id: targetId,
+      name: normalizedName,
+      updatedAt: now,
+      snapshot,
+    }
+    nextItems = [updated, ...current.items.filter((_, index) => index !== existingIndex)]
+  } else {
+    targetId = generatePresetId()
+    const created: SavedPreset = {
+      id: targetId,
+      name: normalizedName,
+      updatedAt: now,
+      snapshot,
+    }
+    nextItems = [created, ...current.items].slice(0, MAX_SAVED_PRESETS)
+  }
+
+  const nextDeleted = current.deleted ? { ...current.deleted } : undefined
+  if (nextDeleted) {
+    delete nextDeleted[targetId]
+  }
+  const nextEnvelope = buildEnvelope(nextItems, nextDeleted)
+  if (!persistSavedPresets(nextEnvelope)) {
+    cachedEnvelope = prevEnvelope
+    lastPersistedRaw = prevRaw
+    return { items: prevEnvelope.items, persisted: false }
+  }
+  return { items: nextEnvelope.items, persisted: true }
 }
 
 /**
- * Delete a saved preset by its id and persist the updated list.
+ * Delete a saved preset by its id, record an LWW tombstone, and persist the updated list.
+ * Rolls back cleanly if storage persistence fails.
  * @param id - preset id to remove.
- * @returns updated list of saved presets.
+ * @returns authoritative preset list and whether persistence succeeded.
  */
-export function deleteSavedPreset(id: string): SavedPreset[] {
-  const current = loadSavedPresets()
-  const next = current.filter((item) => item.id !== id)
-  if (next.length !== current.length) {
-    persistSavedPresets(next)
+export function deleteSavedPreset(id: string): SavedPresetMutationResult {
+  const current = syncEnvelopeFromStorage()
+  const target = current.items.find((item) => item.id === id)
+  if (!target) {
+    return { items: current.items, persisted: true }
   }
-  return next
+
+  const prevEnvelope = cloneEnvelope(current)
+  const prevRaw = lastPersistedRaw
+  const deletedAt = Math.max(Date.now(), target.updatedAt, getMaxTimestamp(current) + 1)
+  const nextItems = current.items.filter((item) => item.id !== id)
+  const nextDeleted = { ...(current.deleted ?? {}), [id]: deletedAt }
+  const nextEnvelope = buildEnvelope(nextItems, nextDeleted)
+
+  if (!persistSavedPresets(nextEnvelope)) {
+    cachedEnvelope = prevEnvelope
+    lastPersistedRaw = prevRaw
+    return { items: prevEnvelope.items, persisted: false }
+  }
+  return { items: nextEnvelope.items, persisted: true }
 }

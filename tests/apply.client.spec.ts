@@ -836,4 +836,52 @@ describe('apply write path (localStorage)', () => {
     expect(delImage).not.toHaveBeenCalledWith('img-keep')
     expect(delVideo).not.toHaveBeenCalled()
   })
+
+  it('applyPatch with partial light/dark preserves untouched roles from current and latest cross-tab storage', () => {
+    const { store, face } = mount()
+    face.setModeRole!('light', 'border', '#cccccc')
+    face.setModeRole!('light', 'background', '#f7f8fa')
+    face.setModeRole!('dark', 'accent', '#7c9cff')
+    face.setModeRole!('dark', 'border', '#333333')
+
+    // Partial light patch without spreading other roles preserves existing light and dark roles.
+    face.applyPatch!({
+      light: { accent: '#123456', preset: 'custom' },
+    })
+
+    const snap1 = store.getSnapshot().settings
+    expect(snap1.light.accent).toBe('#123456')
+    expect(snap1.light.preset).toBe('custom')
+    expect(snap1.light.border).toBe('#cccccc')
+    expect(snap1.light.background).toBe('#f7f8fa')
+    expect(snap1.dark.accent).toBe('#7c9cff')
+    expect(snap1.dark.border).toBe('#333333')
+
+    // Another tab updates localStorage directly before StorageEvent arrives.
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      ...snap1,
+      light: { ...snap1.light, border: '#dddddd', panel: '#fafafa' },
+      dark: { ...snap1.dark, border: '#444444', panel: '#1e1e22' },
+    }))
+
+    // Partial patch with an explicit undefined role must keep both the cross-tab roles and existing accent.
+    face.applyPatch!({
+      light: { accent: '#654321', preset: 'custom' },
+    })
+    const snap2 = store.getSnapshot().settings
+    expect(snap2.light.accent).toBe('#654321')
+    expect(snap2.light.border).toBe('#dddddd')
+    expect(snap2.light.panel).toBe('#fafafa')
+    expect(snap2.dark.border).toBe('#444444')
+    expect(snap2.dark.panel).toBe('#1e1e22')
+
+    face.applyPatch!({
+      light: { accent: undefined, border: '#abcdef' },
+    })
+    const snap3 = store.getSnapshot().settings
+    expect(snap3.light.accent).toBe('#654321')
+    expect(snap3.light.border).toBe('#abcdef')
+    expect(snap3.light.panel).toBe('#fafafa')
+    expect(snap3.dark.border).toBe('#444444')
+  })
 })

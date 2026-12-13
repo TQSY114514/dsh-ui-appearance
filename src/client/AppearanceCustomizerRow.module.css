@@ -474,6 +474,12 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+.error {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-danger-primary, #dc2626);
+}
+
 .footer {
   display: flex;
   justify-content: flex-start;

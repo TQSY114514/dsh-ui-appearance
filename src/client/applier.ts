@@ -119,6 +119,9 @@ const SHEET = `
   pointer-events: none;
   background-color: var(--dsw-appearance-bg-base-light, #ffffff);
 }
+#${BG_LAYER_ID}[data-bg-fit="contain"] {
+  inset: 0;
+}
 ${HOST_SELECTORS.darkModeRoot} #${BG_LAYER_ID} {
   background-color: var(--dsw-appearance-bg-base-dark, #151517);
 }
@@ -696,6 +699,11 @@ export class AppearanceApplier {
     void this.syncImage(value.backgroundImage)
     body.style.setProperty('--dsw-appearance-bg-opacity', String(value.backgroundOpacity))
     body.style.setProperty('--dsw-appearance-bg-size', value.backgroundFit === 'contain' ? 'contain' : 'cover')
+    if (value.backgroundFit === 'contain') {
+      this.layer.setAttribute('data-bg-fit', 'contain')
+    } else {
+      this.layer.removeAttribute('data-bg-fit')
+    }
     const clampPercent = (n: unknown): number => (
       typeof n === 'number' && Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : 50
     )
@@ -1132,6 +1140,7 @@ export class AppearanceApplier {
     this.videoKey = ''
     this.teardownVideo()
     this.layer.removeAttribute('data-video')
+    this.layer.removeAttribute('data-bg-fit')
     this.reportVideoError(false)
     this.imageToken = ''
     this.teardownImage()

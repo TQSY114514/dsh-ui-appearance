@@ -123,8 +123,7 @@ export function relativeLuminance(value: string): number {
   const r = parseInt(hex.slice(1, 3), 16) / 255
   const g = parseInt(hex.slice(3, 5), 16) / 255
   const b = parseInt(hex.slice(5, 7), 16) / 255
-  const linear = (c: number): number => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
-  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+  return 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b)
 }
 
 /**
@@ -195,9 +194,9 @@ function isLinearRgbInGamut(lr: number, lg: number, lb: number): boolean {
  * @returns perceptual `{ l, c, h }` coordinates.
  */
 export function rgbToOklch(r: number, g: number, b: number): Oklch {
-  const lr = srgbToLinear(clamp01(r / 255))
-  const lg = srgbToLinear(clamp01(g / 255))
-  const lb = srgbToLinear(clamp01(b / 255))
+  const lr = srgbToLinear(Number.isFinite(r) ? clamp01(r / 255) : 0)
+  const lg = srgbToLinear(Number.isFinite(g) ? clamp01(g / 255) : 0)
+  const lb = srgbToLinear(Number.isFinite(b) ? clamp01(b / 255) : 0)
 
   const l = 0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb
   const m = 0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb

@@ -111,6 +111,7 @@ export const zh = {
   'savedPresets.delete': '删除预设',
   'savedPresets.empty': '暂无已保存预设；可将当前配色与透明度保存为方案随时切换',
   'savedPresets.full': '已达到最多 20 套本地预设上限',
+  'savedPresets.storageError': '无法保存到浏览器本地存储，请检查存储配额或隐私模式设置',
   'actions.reset': '恢复全部默认',
   'actions.resetMode': '恢复当前模式默认',
 } satisfies Record<string, string>
@@ -229,6 +230,7 @@ export const en = {
   'savedPresets.delete': 'Delete preset',
   'savedPresets.empty': 'No saved presets yet — save your current palette and opacities to switch anytime',
   'savedPresets.full': 'Reached the 20 saved presets limit',
+  'savedPresets.storageError': 'Could not save preset to browser storage (quota or privacy mode restriction)',
   'actions.reset': 'Reset all to default',
   'actions.resetMode': 'Reset current mode to default',
 } satisfies Record<AppearanceKey, string>

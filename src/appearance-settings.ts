@@ -15,6 +15,9 @@ export const BACKGROUND_FITS = ['cover', 'contain'] as const
 /** Preset IDs that bias the theme toward dark mode. */
 const DARK_PRESET_IDS = ['midnight', 'ocean', 'forest', 'rose', 'monochrome']
 
+/** Preset IDs that bias the theme toward light mode. */
+const LIGHT_PRESET_IDS: readonly string[] = ['dawn', 'sky', 'mint', 'sakura', 'clay']
+
 /** Max background image blur in px (schema bound). */
 export const BACKGROUND_BLUR_MAX = 30
 
@@ -135,6 +138,12 @@ export interface AppearanceSettings extends AppearanceColors {
   preset: string
 }
 
+/** Partial settings patch supporting partial light and dark mode theme updates. */
+export type AppearanceSettingsPatch = Omit<Partial<AppearanceSettings>, 'light' | 'dark'> & {
+  light?: Partial<ModeThemeSettings>
+  dark?: Partial<ModeThemeSettings>
+}
+
 /** The section with every color role left stock and every effect off. */
 export const DEFAULT_SETTINGS: AppearanceSettings = {
   schemaVersion: SETTINGS_SCHEMA_VERSION,
@@ -204,7 +213,7 @@ function isDarkHex(hex: string): boolean {
   const r = parseInt(hex.slice(1, 3), 16) / 255
   const g = parseInt(hex.slice(3, 5), 16) / 255
   const b = parseInt(hex.slice(5, 7), 16) / 255
-  const linear = (c: number): number => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+  const linear = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
   return (0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)) < 0.18
 }
 
@@ -233,12 +242,14 @@ export function sanitizeModeTheme(raw: unknown, fallback: ModeThemeSettings = DE
  * Legacy persisted `1`/`0` booleans (older checkbox writes) are coerced to
  * real booleans so existing users keep their settings.
  * @param raw - the parsed localStorage section, or any foreign value.
- * @param fallback - optional fallback values for `enabled` / `lowPowerMode` when omitted in `raw`.
+ * @param fallback - optional fallback values when omitted in `raw`.
  * @returns a complete, schema-valid settings section.
  */
 export function sanitizeSettings(
   raw: unknown,
-  fallback?: Partial<Pick<AppearanceSettings, 'enabled' | 'lowPowerMode'>>,
+  fallback?: Partial<
+    Pick<AppearanceSettings, 'enabled' | 'lowPowerMode' | 'backgroundFit' | 'backgroundPositionX' | 'backgroundPositionY'>
+  >,
 ): AppearanceSettings {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     return {
@@ -360,8 +371,32 @@ export function sanitizeSettings(
   const backgroundFit = source.backgroundFit
   if (typeof backgroundFit === 'string' && BACKGROUND_FITS.includes(backgroundFit as BackgroundFit)) {
     result.backgroundFit = backgroundFit as BackgroundFit
+  } else if (
+    backgroundFit === undefined
+    && typeof fallback?.backgroundFit === 'string'
+    && BACKGROUND_FITS.includes(fallback.backgroundFit)
+  ) {
+    result.backgroundFit = fallback.backgroundFit
   } else {
     result.backgroundFit = 'cover'
+  }
+  if (
+    source.backgroundPositionX === undefined
+    && typeof fallback?.backgroundPositionX === 'number'
+    && Number.isFinite(fallback.backgroundPositionX)
+    && fallback.backgroundPositionX >= 0
+    && fallback.backgroundPositionX <= 100
+  ) {
+    result.backgroundPositionX = fallback.backgroundPositionX
+  }
+  if (
+    source.backgroundPositionY === undefined
+    && typeof fallback?.backgroundPositionY === 'number'
+    && Number.isFinite(fallback.backgroundPositionY)
+    && fallback.backgroundPositionY >= 0
+    && fallback.backgroundPositionY <= 100
+  ) {
+    result.backgroundPositionY = fallback.backgroundPositionY
   }
 
   // Deterministic v1 -> v2 scrim migration: legacy v1 records lacked schemaVersion
@@ -372,11 +407,13 @@ export function sanitizeSettings(
     && Number.isFinite(source.scrim)
     && source.scrim > 0
   ) {
-    const isDarkBiased =
-      (result.dark.background !== '' && result.light.background === '')
-      || (DARK_PRESET_IDS.includes(result.dark.preset) && result.light.preset === '')
-      || (DARK_PRESET_IDS.includes(result.preset) && result.light.preset === '')
-      || (result.background !== '' && isDarkHex(result.background) && result.light.background === '')
+    const isLightActive = LIGHT_PRESET_IDS.includes(result.preset)
+    const hasDarkConfig = (result.dark.background !== '' && isDarkHex(result.dark.background))
+      || DARK_PRESET_IDS.includes(result.dark.preset)
+      || DARK_PRESET_IDS.includes(result.preset)
+      || (result.background !== '' && isDarkHex(result.background))
+      || result.imageDark
+    const isDarkBiased = !isLightActive && hasDarkConfig
     const clampedScrim = Math.min(1, source.scrim)
     result.scrim = isDarkBiased ? -clampedScrim : clampedScrim
   }

@@ -157,6 +157,32 @@ describe('exportColorScheme / buildSnapshotObject (v2)', () => {
     expect(parsed.dark?.accent).toBe('#7c9cff')
     expect(parsed.dark?.background).toBe('#1b1e2c')
   })
+
+  it('exports empty per-mode roles as empty string without leaking top-level role fields', () => {
+    const settings = full({
+      accent: '#ff00aa',
+      background: '#121212',
+      light: { ...DEFAULT_SETTINGS.light, accent: '#224466', background: '' },
+      dark: { ...DEFAULT_SETTINGS.dark, accent: '', background: '#0b0e14' },
+    })
+
+    const snapshot = buildSnapshotObject(settings)
+    expect(snapshot.light.accent).toBe('#224466')
+    expect(snapshot.light.background).toBe('')
+    expect(snapshot.dark.accent).toBe('')
+    expect(snapshot.dark.background).toBe('#0b0e14')
+    expect(snapshot.colors.accent).toBe('#224466')
+    expect(snapshot.colors.background).toBe('#0b0e14')
+
+    const legacyFallback = buildSnapshotObject({
+      ...DEFAULT_SETTINGS,
+      accent: '#4176e6',
+      light: undefined as unknown as AppearanceSettings['light'],
+      dark: undefined as unknown as AppearanceSettings['dark'],
+    })
+    expect(legacyFallback.light.accent).toBe('#4176e6')
+    expect(legacyFallback.dark.accent).toBe('#4176e6')
+  })
 })
 
 describe('parseColorScheme / parseAppearanceSnapshot', () => {
@@ -320,5 +346,13 @@ describe('parseColorScheme / parseAppearanceSnapshot', () => {
   it('rejects an invalid role color value', () => {
     expect(() => parseColorScheme(JSON.stringify({ version: 1, colors: { accent: 'red' } })))
       .toThrow(/invalid color/)
+  })
+
+  it('rejects unsupported scheme versions in parseColorScheme and parseAppearanceSnapshot', () => {
+    for (const badVersion of [0, 3, 99, 1.5, '2', null]) {
+      const payload = JSON.stringify({ version: badVersion, colors: { accent: '#4176e6' } })
+      expect(() => parseColorScheme(payload)).toThrow(/unsupported scheme version/)
+      expect(() => parseAppearanceSnapshot(payload)).toThrow(/unsupported scheme version/)
+    }
   })
 })

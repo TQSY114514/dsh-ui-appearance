@@ -26,7 +26,7 @@ import { createAppearanceRowStore } from './settings-store.ts'
 import { en, zh, type AppearanceKey } from './locales.ts'
 import {
   APPEARANCE_ROLES, DEFAULT_SETTINGS, DEFAULT_LIGHT_THEME, DEFAULT_DARK_THEME, sanitizeSettings,
-  type AppearanceRole, type AppearanceSettings, type ModeThemeSettings, type ThemeMode,
+  type AppearanceRole, type AppearanceSettings, type AppearanceSettingsPatch, type ModeThemeSettings, type ThemeMode,
 } from '../appearance-settings.ts'
 import { APPEARANCE_PRESETS, LIGHT_PRESETS, DARK_PRESETS } from './tokens.ts'
 import { AppearanceApplier } from './applier.ts'
@@ -36,7 +36,7 @@ import { deleteVideo } from './video-store.ts'
 export type { AppearanceCustomizerComponentProps, AppearanceCustomizerInjected } from './AppearanceCustomizerRow.tsx'
 export type { AppearanceRowState } from './settings-store.ts'
 export type { AppearanceKey } from './locales.ts'
-export type { AppearanceSettings } from '../appearance-settings.ts'
+export type { AppearanceSettings, AppearanceSettingsPatch } from '../appearance-settings.ts'
 
 /** Namespace owning this feature's settings-row copy. */
 export const SETTINGS_NS = 'settings.appearance'
@@ -327,7 +327,7 @@ export function apply(ctx: ClientContext): void {
       flushApply()
     }
   }
-  const applyPatch = (partial: Partial<AppearanceSettings>): void => {
+  const applyPatch = (partial: AppearanceSettingsPatch): void => {
     if (partial === null || typeof partial !== 'object') return
     syncLatestStoredBase()
     const prevImage = current.backgroundImage

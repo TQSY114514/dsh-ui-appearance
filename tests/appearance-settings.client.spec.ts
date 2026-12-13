@@ -209,37 +209,98 @@ describe('sanitizeSettings', () => {
     expect(sanitizeSettings({ lowPowerMode: 123 }).lowPowerMode).toBe('auto')
   })
 
-  it('preserves fallback.enabled and fallback.lowPowerMode only when omitted on a valid object', () => {
+  it('preserves fallback values only when omitted on a valid object', () => {
     // Omitted keys in an older-client write preserve fallback values
     const fromOlder = sanitizeSettings(
       { accent: '#123456' },
-      { enabled: false, lowPowerMode: 'on' },
+      {
+        enabled: false,
+        lowPowerMode: 'on',
+        backgroundFit: 'contain',
+        backgroundPositionX: 0,
+        backgroundPositionY: 100,
+      },
     )
     expect(fromOlder.accent).toBe('#123456')
     expect(fromOlder.enabled).toBe(false)
     expect(fromOlder.lowPowerMode).toBe('on')
+    expect(fromOlder.backgroundFit).toBe('contain')
+    expect(fromOlder.backgroundPositionX).toBe(0)
+    expect(fromOlder.backgroundPositionY).toBe(100)
 
     // Explicit valid values override fallback
     const explicitValid = sanitizeSettings(
-      { enabled: true, lowPowerMode: 'off' },
-      { enabled: false, lowPowerMode: 'on' },
+      {
+        enabled: true,
+        lowPowerMode: 'off',
+        backgroundFit: 'cover',
+        backgroundPositionX: 25,
+        backgroundPositionY: 75,
+      },
+      {
+        enabled: false,
+        lowPowerMode: 'on',
+        backgroundFit: 'contain',
+        backgroundPositionX: 0,
+        backgroundPositionY: 100,
+      },
     )
     expect(explicitValid.enabled).toBe(true)
     expect(explicitValid.lowPowerMode).toBe('off')
+    expect(explicitValid.backgroundFit).toBe('cover')
+    expect(explicitValid.backgroundPositionX).toBe(25)
+    expect(explicitValid.backgroundPositionY).toBe(75)
 
     // Explicit invalid values reset to schema defaults instead of using fallback
     const explicitInvalid = sanitizeSettings(
-      { enabled: 'nope', lowPowerMode: 'extreme' },
-      { enabled: false, lowPowerMode: 'on' },
+      {
+        enabled: 'nope',
+        lowPowerMode: 'extreme',
+        backgroundFit: 'stretch',
+        backgroundPositionX: '25%',
+        backgroundPositionY: Number.NaN,
+      },
+      {
+        enabled: false,
+        lowPowerMode: 'on',
+        backgroundFit: 'contain',
+        backgroundPositionX: 0,
+        backgroundPositionY: 100,
+      },
     )
     expect(explicitInvalid.enabled).toBe(true)
     expect(explicitInvalid.lowPowerMode).toBe('auto')
+    expect(explicitInvalid.backgroundFit).toBe('cover')
+    expect(explicitInvalid.backgroundPositionX).toBe(50)
+    expect(explicitInvalid.backgroundPositionY).toBe(50)
+
+    // Invalid fallback values also default cleanly when omitted in raw
+    const invalidFallback = sanitizeSettings(
+      {},
+      {
+        backgroundFit: 'stretch' as 'cover',
+        backgroundPositionX: -10,
+        backgroundPositionY: Number.NaN,
+      },
+    )
+    expect(invalidFallback.backgroundFit).toBe('cover')
+    expect(invalidFallback.backgroundPositionX).toBe(50)
+    expect(invalidFallback.backgroundPositionY).toBe(50)
 
     // Non-object inputs ignore fallback and return defaults
     for (const nonObj of [null, undefined, 'bad', 42, [], false]) {
-      const result = sanitizeSettings(nonObj, { enabled: false, lowPowerMode: 'on' })
+      const result = sanitizeSettings(nonObj, {
+        enabled: false,
+        lowPowerMode: 'on',
+        backgroundFit: 'contain',
+        backgroundPositionX: 0,
+        backgroundPositionY: 100,
+      })
       expect(result.enabled).toBe(true)
       expect(result.lowPowerMode).toBe('auto')
+      expect(result.backgroundFit).toBe('cover')
+      expect(result.backgroundPositionX).toBe(50)
+      expect(result.backgroundPositionY).toBe(50)
     }
   })
 
@@ -305,20 +366,50 @@ describe('sanitizeSettings', () => {
     })
     expect(legacyFlatPreset.scrim).toBe(-0.35)
 
-    // Light-biased or neutral legacy v1 configs keep positive scrim
-    const lightPreset = sanitizeSettings({
+    // Dual-mode with both light & dark populated (without explicit active light preset)
+    // migrates positive scrim to negative so dark mode does not flip into a white veil
+    const dualBothPopulated = sanitizeSettings({
       scrim: 0.4,
       light: { preset: 'dawn' },
       dark: { preset: 'midnight' },
     })
-    expect(lightPreset.scrim).toBe(0.4)
+    expect(dualBothPopulated.scrim).toBe(-0.4)
 
-    const lightBg = sanitizeSettings({
+    const dualBgBothPopulated = sanitizeSettings({
       scrim: 0.5,
+      preset: 'custom',
       light: { background: '#f8fafc' },
       dark: { background: '#10141c' },
     })
-    expect(lightBg.scrim).toBe(0.5)
+    expect(dualBgBothPopulated.scrim).toBe(-0.5)
+
+    // imageDark: true with neutral colors migrates positive scrim to negative
+    const darkImageNeutral = sanitizeSettings({
+      scrim: 0.45,
+      imageDark: true,
+    })
+    expect(darkImageNeutral.scrim).toBe(-0.45)
+
+    // Explicit light-active preset or light-only config keeps positive scrim
+    const explicitLightPreset = sanitizeSettings({
+      scrim: 0.4,
+      preset: 'dawn',
+      light: { preset: 'dawn' },
+      dark: { preset: 'midnight' },
+    })
+    expect(explicitLightPreset.scrim).toBe(0.4)
+
+    const lightOnlyPreset = sanitizeSettings({
+      scrim: 0.4,
+      light: { preset: 'dawn' },
+    })
+    expect(lightOnlyPreset.scrim).toBe(0.4)
+
+    const lightOnlyBg = sanitizeSettings({
+      scrim: 0.5,
+      light: { background: '#f8fafc' },
+    })
+    expect(lightOnlyBg.scrim).toBe(0.5)
 
     const neutralLegacy = sanitizeSettings({ scrim: 0.4 })
     expect(neutralLegacy.scrim).toBe(0.4)
@@ -327,7 +418,7 @@ describe('sanitizeSettings', () => {
     expect(sanitizeSettings({ scrim: 0, dark: { preset: 'midnight' } }).scrim).toBe(0)
     expect(sanitizeSettings({ scrim: -0.3, dark: { preset: 'midnight' } }).scrim).toBe(-0.3)
 
-    // Explicit v2 config preserves positive scrim even with dark preset
+    // Explicit v2 config preserves positive scrim even with dark preset or imageDark
     const v2Explicit = sanitizeSettings({
       schemaVersion: 2,
       scrim: 0.4,
@@ -336,5 +427,13 @@ describe('sanitizeSettings', () => {
     })
     expect(v2Explicit.scrim).toBe(0.4)
     expect(v2Explicit.schemaVersion).toBe(2)
+
+    const v2ExplicitImageDark = sanitizeSettings({
+      schemaVersion: 2,
+      scrim: 0.4,
+      imageDark: true,
+    })
+    expect(v2ExplicitImageDark.scrim).toBe(0.4)
+    expect(v2ExplicitImageDark.schemaVersion).toBe(2)
   })
 })
