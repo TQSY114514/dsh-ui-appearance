@@ -10,9 +10,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 
 export {
-  APPEARANCE_SETTINGS_NAMESPACE, APPEARANCE_ROLES, DEFAULT_SETTINGS,
+  APPEARANCE_SETTINGS_NAMESPACE, APPEARANCE_ROLES, LOW_POWER_MODES, DEFAULT_SETTINGS,
   DEFAULT_MODE_THEME, DEFAULT_LIGHT_THEME, DEFAULT_DARK_THEME,
-  type AppearanceRole, type AppearanceSettings, type ThemeMode, type ModeThemeSettings,
+  type AppearanceRole, type AppearanceSettings, type LowPowerMode, type ThemeMode, type ModeThemeSettings,
 } from './appearance-settings.ts'
 
 /**

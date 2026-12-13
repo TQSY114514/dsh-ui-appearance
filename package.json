@@ -73,7 +73,8 @@
     "test": "vitest run",
     "test:browser": "vitest run --config vitest.browser.config.ts",
     "typecheck": "tsc --noEmit",
-    "verify:pack": "unrun scripts/verify-pack.ts"
+    "verify:pack": "unrun scripts/verify-pack.ts",
+    "check:host-drift": "unrun scripts/check-host-drift.ts"
   },
   "dependencies": {
     "clsx": "^2.0.0"

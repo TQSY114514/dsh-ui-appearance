@@ -186,4 +186,21 @@ describe('sanitizeSettings', () => {
     expect(legacyCustomOtherRole.accent).toBe('')
     expect(legacyCustomOtherRole.dark.panel).toBe('#203040')
   })
+
+  it('defaults enabled to true and lowPowerMode to auto, and validates persisted values', () => {
+    expect(DEFAULT_SETTINGS.enabled).toBe(true)
+    expect(DEFAULT_SETTINGS.lowPowerMode).toBe('auto')
+
+    expect(sanitizeSettings({ enabled: false }).enabled).toBe(false)
+    expect(sanitizeSettings({ enabled: 0 }).enabled).toBe(false)
+    expect(sanitizeSettings({ enabled: 1 }).enabled).toBe(true)
+    expect(sanitizeSettings({ enabled: 'invalid' }).enabled).toBe(true)
+    expect(sanitizeSettings({}).enabled).toBe(true)
+
+    expect(sanitizeSettings({ lowPowerMode: 'auto' }).lowPowerMode).toBe('auto')
+    expect(sanitizeSettings({ lowPowerMode: 'on' }).lowPowerMode).toBe('on')
+    expect(sanitizeSettings({ lowPowerMode: 'off' }).lowPowerMode).toBe('off')
+    expect(sanitizeSettings({ lowPowerMode: 'extreme' }).lowPowerMode).toBe('auto')
+    expect(sanitizeSettings({ lowPowerMode: 123 }).lowPowerMode).toBe('auto')
+  })
 })

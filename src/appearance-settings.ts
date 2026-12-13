@@ -37,6 +37,12 @@ export type AppearanceRole = typeof APPEARANCE_ROLES[number]
 /** Hex color fields, keyed by role. */
 export type AppearanceColors = Record<AppearanceRole, string>
 
+/** Supported low-power degradation modes. */
+export type LowPowerMode = 'auto' | 'on' | 'off'
+
+/** Valid low-power mode values. */
+export const LOW_POWER_MODES = ['auto', 'on', 'off'] as const
+
 /** Supported appearance theme modes. */
 export type ThemeMode = 'light' | 'dark'
 
@@ -67,6 +73,10 @@ export const DEFAULT_DARK_THEME: ModeThemeSettings = { ...DEFAULT_MODE_THEME }
  * stock value as the default.
  */
 export interface AppearanceSettings extends AppearanceColors {
+  /** Master toggle; `false` retracts all DOM/token mutations while preserving saved settings & IndexedDB media. */
+  enabled: boolean
+  /** Performance degradation mode; `'auto'` follows system `prefers-reduced-transparency` / `prefers-reduced-motion`. */
+  lowPowerMode: LowPowerMode
   /** Light mode theme configuration. */
   light: ModeThemeSettings
   /** Dark mode theme configuration. */
@@ -107,6 +117,8 @@ export interface AppearanceSettings extends AppearanceColors {
 
 /** The section with every color role left stock and every effect off. */
 export const DEFAULT_SETTINGS: AppearanceSettings = {
+  enabled: true,
+  lowPowerMode: 'auto',
   accent: '',
   background: '',
   panel: '',
@@ -149,7 +161,7 @@ const NUMERIC_BOUNDS: Record<string, { min: number; max: number }> = {
 }
 
 /** Boolean fields, used to sanitize persisted input. */
-const BOOLEAN_FIELDS = ['imageDark', 'sidebarOpaque'] as const
+const BOOLEAN_FIELDS = ['enabled', 'imageDark', 'sidebarOpaque'] as const
 
 /** Canonicalize a hex color: lowercase, 3-digit expanded to 6-digit. */
 function normalizeHex(value: string): string {
@@ -291,6 +303,13 @@ export function sanitizeSettings(raw: unknown): AppearanceSettings {
     if (typeof value === 'boolean') result[field] = value
     else if (value === 0) result[field] = false
     else if (value === 1) result[field] = true
+  }
+
+  const lowPowerMode = source.lowPowerMode
+  if (typeof lowPowerMode === 'string' && LOW_POWER_MODES.includes(lowPowerMode as LowPowerMode)) {
+    result.lowPowerMode = lowPowerMode as LowPowerMode
+  } else {
+    result.lowPowerMode = 'auto'
   }
 
   // Reconciliation for sidebarAlpha and sidebarOpaque (backward compatibility):

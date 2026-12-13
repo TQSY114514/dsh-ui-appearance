@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
-/** Appearance customizer row: disclosure, preset chips, color fields, sliders,
- * image upload via drop, and the reset action — all through the injected face. */
+/** Appearance customizer settings section: header switch, preset chips, color
+ * fields, sliders, low-power mode, image/video upload via drop, and reset. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { createSnapshotStore, type SessionListState, type WorkspaceListState } from '@deepseek-ai/dsh-client-runtime/client'
 import { bindSnapshotSelector } from '@deepseek-ai/dsh-client-web-react'
-import { AppearanceCustomizerRow, type AppearanceCustomizerComponentProps } from '../src/client/AppearanceCustomizerRow.tsx'
+import {
+  AppearanceCustomizerRow, AppearanceSettingsSection,
+  type AppearanceCustomizerComponentProps,
+} from '../src/client/AppearanceCustomizerRow.tsx'
 import { createAppearanceRowStore } from '../src/client/settings-store.ts'
 import type { AppearanceRole, ThemeMode } from '../src/appearance-settings.ts'
 // Pulls the settings.appearance LocaleNamespaceMap augmentation into the program.
@@ -35,6 +38,10 @@ vi.mock('../src/client/video-store.ts', () => ({
 afterEach(cleanup)
 
 const COPY: Record<string, string> = {
+  'nav.title': 'Appearance',
+  'page.subtitle': 'Customize theme palette, image/video background, per-surface opacity, and glass blur',
+  'toggle.enabled': 'Enable appearance customization',
+  'toggle.disabledHint': 'Appearance customization is paused and the stock UI is restored.',
   'row.title': 'Appearance',
   'mode.light': 'Light Mode',
   'mode.dark': 'Dark Mode',
@@ -64,6 +71,12 @@ const COPY: Record<string, string> = {
   'background.scrim': 'Background scrim',
   'background.scrimHint': 'Raise the scrim to keep text readable',
   'surface.title': 'Interface',
+  'lowPower.title': 'Low-power mode',
+  'lowPower.auto': 'Auto',
+  'lowPower.on': 'On',
+  'lowPower.off': 'Off',
+  'lowPower.hint': 'Disables glass/background blur and pauses background video on its first frame',
+  'lowPower.autoActiveHint': 'Low-power mode is currently active via your system accessibility preference',
   'surface.opacity': 'Panel opacity',
   'surface.sidebarOpacity': 'Sidebar opacity',
   'surface.modalOpacity': 'Settings & modal opacity',
@@ -130,24 +143,80 @@ function mount() {
   return { store, set, setModeRole, setImage, setVideo, applyPreset, applyColors, resetAll, resetMode }
 }
 
-function openRow() {
-  fireEvent.click(screen.getByRole('button', { name: 'Appearance' }))
-}
-
 describe('AppearanceCustomizerRow', () => {
-  it('starts collapsed and expands on the disclosure toggle', () => {
+  it('renders the settings section page directly with header, switch, and all sections', () => {
+    expect(AppearanceSettingsSection).toBe(AppearanceCustomizerRow)
     mount()
-    expect(screen.queryByText('Presets')).toBeNull()
-    openRow()
+    expect(screen.getByRole('heading', { name: 'Appearance' })).toBeDefined()
+    expect(screen.getByText('Customize theme palette, image/video background, per-surface opacity, and glass blur')).toBeDefined()
+    expect(screen.getByRole('switch', { name: 'Enable appearance customization' }).getAttribute('aria-checked')).toBe('true')
     expect(screen.getByText('Presets')).toBeDefined()
     expect(screen.getByText('Theme colors')).toBeDefined()
     expect(screen.getByText('Background')).toBeDefined()
     expect(screen.getByText('Interface')).toBeDefined()
   })
 
+  it('master switch toggles enabled and hides customization controls when disabled', () => {
+    const b = mount()
+    const toggle = screen.getByRole('switch', { name: 'Enable appearance customization' })
+    fireEvent.click(toggle)
+    expect(b.set).toHaveBeenCalledWith('enabled', false)
+
+    act(() => { b.store.actions.patch({ enabled: false }) })
+    expect(toggle.getAttribute('aria-checked')).toBe('false')
+    expect(screen.getByText('Appearance customization is paused and the stock UI is restored.')).toBeDefined()
+    expect(screen.queryByText('Presets')).toBeNull()
+    expect(screen.queryByText('Theme colors')).toBeNull()
+    expect(screen.queryByText('Interface')).toBeNull()
+
+    fireEvent.click(toggle)
+    expect(b.set).toHaveBeenCalledWith('enabled', true)
+  })
+
+  it('low-power mode radio buttons drive set(lowPowerMode) and reflect active state', () => {
+    const b = mount()
+    const autoBtn = screen.getByRole('radio', { name: 'Auto' })
+    const onBtn = screen.getByRole('radio', { name: 'On' })
+    const offBtn = screen.getByRole('radio', { name: 'Off' })
+
+    expect(autoBtn.getAttribute('aria-checked')).toBe('true')
+    expect(onBtn.getAttribute('aria-checked')).toBe('false')
+
+    fireEvent.click(onBtn)
+    expect(b.set).toHaveBeenCalledWith('lowPowerMode', 'on')
+
+    act(() => { b.store.actions.patch({ lowPowerMode: 'on' }) })
+    expect(onBtn.getAttribute('aria-checked')).toBe('true')
+    expect(autoBtn.getAttribute('aria-checked')).toBe('false')
+
+    fireEvent.click(offBtn)
+    expect(b.set).toHaveBeenCalledWith('lowPowerMode', 'off')
+  })
+
+  it('shows autoActiveHint when lowPowerMode is auto and system prefers reduced motion/transparency', () => {
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia
+    try {
+      const b = mount()
+      expect(screen.getByText('Low-power mode is currently active via your system accessibility preference')).toBeDefined()
+      act(() => { b.store.actions.patch({ lowPowerMode: 'off' }) })
+      expect(screen.queryByText('Low-power mode is currently active via your system accessibility preference')).toBeNull()
+    } finally {
+      window.matchMedia = originalMatchMedia
+    }
+  })
+
   it('preset chips drive applyPreset and the selected chip follows the store', () => {
     const b = mount()
-    openRow()
     fireEvent.click(screen.getByRole('tab', { name: /Dark Mode/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Midnight' }))
     expect(b.applyPreset).toHaveBeenCalledWith('midnight')
@@ -157,7 +226,6 @@ describe('AppearanceCustomizerRow', () => {
 
   it('a color picker change writes the role and marks the preset custom', () => {
     const b = mount()
-    openRow()
     const accent = document.querySelector('input[type="color"]')
     expect(accent).not.toBeNull()
     fireEvent.change(accent as HTMLInputElement, { target: { value: '#ff0000' } })
@@ -167,7 +235,6 @@ describe('AppearanceCustomizerRow', () => {
   it('shows the stock color for unset roles in swatch, picker, and hex text box', () => {
     const b = mount()
     act(() => { b.store.actions.patch({ accent: '', background: '' }) })
-    openRow()
     const colorPickers = document.querySelectorAll('input[type="color"]') as NodeListOf<HTMLInputElement>
     const hexInputs = document.querySelectorAll('input[type="text"]') as NodeListOf<HTMLInputElement>
     // Accent role (index 0)
@@ -185,7 +252,6 @@ describe('AppearanceCustomizerRow', () => {
 
   it('a hex text commit normalizes three-digit input', () => {
     const b = mount()
-    openRow()
     const hex = document.querySelector('input[type="text"]')
     expect(hex).not.toBeNull()
     fireEvent.change(hex as HTMLInputElement, { target: { value: '#F0A' } })
@@ -195,7 +261,6 @@ describe('AppearanceCustomizerRow', () => {
 
   it('clearing hex input or entering the stock color resets the role to stock', () => {
     const b = mount()
-    openRow()
     const hex = document.querySelector('input[type="text"]') as HTMLInputElement
     // Clear the box and commit with Enter
     fireEvent.change(hex, { target: { value: '' } })
@@ -205,7 +270,6 @@ describe('AppearanceCustomizerRow', () => {
 
   it('an invalid hex commit reverts the text box to the effective value', () => {
     mount()
-    openRow()
     const hex = document.querySelector('input[type="text"]') as HTMLInputElement
     fireEvent.change(hex, { target: { value: 'not-a-color' } })
     fireEvent.keyDown(hex, { key: 'Enter' })
@@ -214,7 +278,6 @@ describe('AppearanceCustomizerRow', () => {
 
   it('sliders write their settings fields', () => {
     const b = mount()
-    openRow()
     const sliders = document.querySelectorAll('input[type="range"]')
     fireEvent.change(sliders[0]!, { target: { value: '0.5' } })
     expect(b.set).toHaveBeenCalledWith('backgroundOpacity', 0.5)
@@ -233,7 +296,6 @@ describe('AppearanceCustomizerRow', () => {
   it('shows the preview and remove action once an image is set', () => {
     const b = mount()
     act(() => { b.store.actions.patch({ backgroundImage: 'data:image/jpeg;base64,AAAA' }) })
-    openRow()
     expect(screen.getByText('Remove image')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'Remove image' }))
     expect(b.setImage).toHaveBeenCalledWith(null)
@@ -241,7 +303,6 @@ describe('AppearanceCustomizerRow', () => {
 
   it('reads a dropped file through the injected setImage', async () => {
     const b = mount()
-    openRow()
     const hint = screen.getByText('drop an image here')
     if (hint === undefined) throw new Error('missing drop hint')
     const section = hint.parentElement
@@ -256,7 +317,6 @@ describe('AppearanceCustomizerRow', () => {
   it('explains a background video the browser refused to decode', () => {
     const b = mount()
     act(() => { b.store.actions.patch({ backgroundVideo: 'video-key' }) })
-    openRow()
     // A stored video normally shows the generic hint...
     expect(screen.getByText('video plays muted in a loop')).toBeDefined()
     // ...which the applier's decode failure replaces.
@@ -277,7 +337,6 @@ describe('AppearanceCustomizerRow', () => {
 
   it('reads a dropped video through the injected setVideo', async () => {
     const b = mount()
-    openRow()
     const hint = screen.getByText('drop an image here')
     const section = hint.parentElement
     if (section === null) throw new Error('missing background section')
@@ -289,7 +348,6 @@ describe('AppearanceCustomizerRow', () => {
 
   it('routes an empty-MIME container like .mkv to the video pipeline', async () => {
     const b = mount()
-    openRow()
     const hint = screen.getByText('drop an image here')
     const section = hint.parentElement
     if (section === null) throw new Error('missing background section')
@@ -301,7 +359,6 @@ describe('AppearanceCustomizerRow', () => {
 
   it('tells the user when a picked file is not a video at all', async () => {
     mount()
-    openRow()
     const input = document.querySelector('input[accept^="video/mp4"]')
     if (!(input instanceof HTMLInputElement)) throw new Error('missing video input')
     const file = new File(['x'], 'notes.txt', { type: 'text/plain' })
@@ -312,7 +369,6 @@ describe('AppearanceCustomizerRow', () => {
 
   it('never renders a blank hint when an error message key is missing', async () => {
     mount()
-    openRow()
     const saved = COPY['background.videoError.type']
     delete COPY['background.videoError.type']
     try {
@@ -331,7 +387,6 @@ describe('AppearanceCustomizerRow', () => {
   it('shows the video remove action once a video is set', () => {
     const b = mount()
     act(() => { b.store.actions.patch({ backgroundVideo: 'video-key-1' }) })
-    openRow()
     expect(screen.getByRole('button', { name: 'Remove video' })).toBeDefined()
     // The upload button flips to its video-specific replace label...
     expect(screen.getByRole('button', { name: 'Replace video' })).toBeDefined()
@@ -342,14 +397,12 @@ describe('AppearanceCustomizerRow', () => {
 
   it('reset drives the injected resetAll', () => {
     const b = mount()
-    openRow()
     fireEvent.click(screen.getByRole('button', { name: 'Reset to default' }))
     expect(b.resetAll).toHaveBeenCalled()
   })
 
   it('scheme import parses the pasted JSON and applies colors in one batch', () => {
     const b = mount()
-    openRow()
     fireEvent.click(screen.getByRole('button', { name: 'Import colors' }))
     const textarea = screen.getByPlaceholderText('Paste an exported color scheme JSON…')
     fireEvent.change(textarea, {
@@ -361,7 +414,6 @@ describe('AppearanceCustomizerRow', () => {
 
   it('scheme import keeps the panel open and flags invalid JSON', () => {
     const b = mount()
-    openRow()
     fireEvent.click(screen.getByRole('button', { name: 'Import colors' }))
     const textarea = screen.getByPlaceholderText('Paste an exported color scheme JSON…')
     fireEvent.change(textarea, { target: { value: '{not json' } })
@@ -373,7 +425,6 @@ describe('AppearanceCustomizerRow', () => {
 
   it('mode selector tabs switch between light and dark presets and palettes', () => {
     mount()
-    openRow()
     // By default in light mode, light presets like Dawn are visible
     expect(screen.getByRole('button', { name: 'preset.dawn' })).toBeDefined()
     expect(screen.queryByRole('button', { name: 'Midnight' })).toBeNull()
@@ -386,7 +437,6 @@ describe('AppearanceCustomizerRow', () => {
 
   it('reset-mode button restores the active mode swatches to stock', () => {
     const b = mount()
-    openRow()
     // Pick a custom accent in light mode.
     const accent = document.querySelector('input[type="color"]') as HTMLInputElement
     fireEvent.change(accent, { target: { value: '#ff0000' } })

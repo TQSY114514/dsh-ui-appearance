@@ -9,6 +9,7 @@ beforeAll(() => {
   URL.createObjectURL = vi.fn(() => 'blob:mock')
   URL.revokeObjectURL = vi.fn()
   HTMLMediaElement.prototype.play = vi.fn(() => Promise.resolve())
+  HTMLMediaElement.prototype.pause = vi.fn()
 })
 
 // Controllable video-store: only the in-flight-dispose test drives a real
@@ -1051,6 +1052,356 @@ describe('AppearanceApplier', () => {
       outsideSwitch.label.remove()
       unrelatedDone.remove()
       applier.dispose()
+    }
+  })
+
+  it('retracts all DOM mutations when enabled is false and re-attaches cleanly when enabled is true', async () => {
+    const { ctx, overrideTokens, remove } = fakeCtx()
+    const applier = new AppearanceApplier(ctx)
+    const body = document.body
+    const html = document.documentElement
+
+    const customized = full({
+      enabled: true,
+      accent: '#4176e6',
+      background: '#080808',
+      panel: '#101010',
+      backgroundImage: 'data:image/png;base64,AAAA',
+      backgroundVideo: 'vid-toggle',
+      backgroundBlur: 10,
+      glassBlur: 8,
+      surfaceAlpha: 0.6,
+      sidebarAlpha: 0.7,
+      modalAlpha: 0.8,
+      inputAlpha: 0.5,
+    })
+
+    try {
+      applier.apply(customized)
+      videoMock.resolveLoad!(new Blob(['x'], { type: 'video/mp4' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+
+      expect(document.getElementById(STYLE_ID)).not.toBeNull()
+      expect(document.getElementById(BG_LAYER_ID)).not.toBeNull()
+      expect(document.getElementById(BG_LAYER_ID)?.hasAttribute('data-video')).toBe(true)
+      expect(overrideTokens).toHaveBeenCalledTimes(1)
+      expect(body.style.getPropertyValue('--dsw-appearance-blur')).toBe('10px')
+      expect(html.hasAttribute('data-dsw-has-bg')).toBe(true)
+      expect(html.hasAttribute('data-dsw-translucent-surface')).toBe(true)
+      expect(html.hasAttribute('data-dsw-translucent-modal')).toBe(true)
+      expect(body.hasAttribute('data-dsw-translucent-sidebar')).toBe(true)
+      expect(body.hasAttribute('data-dsw-translucent-input')).toBe(true)
+      expect(body.hasAttribute('data-dsw-bubble-ink-light')).toBe(true)
+      expect(body.hasAttribute('data-dsw-accent-ink-light')).toBe(true)
+
+      // Disabling retracts style, background layer, token overrides, body vars, and html/body attrs
+      applier.apply({ ...customized, enabled: false })
+      expect(remove).toHaveBeenCalledTimes(1)
+      expect(document.getElementById(STYLE_ID)).toBeNull()
+      expect(document.getElementById(BG_LAYER_ID)).toBeNull()
+      expect(body.style.getPropertyValue('--dsw-appearance-bg-image')).toBe('')
+      expect(body.style.getPropertyValue('--dsw-appearance-blur')).toBe('')
+      expect(body.style.getPropertyValue('--dsw-appearance-glass-filter')).toBe('')
+      expect(body.style.getPropertyValue('--dsw-mask-blur')).toBe('')
+      expect(body.style.getPropertyValue('--dsw-menu-backdrop-filter')).toBe('')
+      expect(html.hasAttribute('data-dsw-has-bg')).toBe(false)
+      expect(html.hasAttribute('data-dsw-translucent-surface')).toBe(false)
+      expect(html.hasAttribute('data-dsw-translucent-modal')).toBe(false)
+      expect(body.hasAttribute('data-dsw-translucent-sidebar')).toBe(false)
+      expect(body.hasAttribute('data-dsw-translucent-input')).toBe(false)
+      expect(body.hasAttribute('data-dsw-bubble-ink-light')).toBe(false)
+      expect(body.hasAttribute('data-dsw-accent-ink-light')).toBe(false)
+
+      // Re-enabling re-attaches everything cleanly
+      applier.apply(customized)
+      videoMock.resolveLoad!(new Blob(['y'], { type: 'video/mp4' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+
+      expect(overrideTokens).toHaveBeenCalledTimes(2)
+      expect(document.getElementById(STYLE_ID)).not.toBeNull()
+      expect(document.getElementById(BG_LAYER_ID)).not.toBeNull()
+      expect(document.getElementById(BG_LAYER_ID)?.hasAttribute('data-video')).toBe(true)
+      expect(body.style.getPropertyValue('--dsw-appearance-bg-image')).toBe('url("data:image/png;base64,AAAA")')
+      expect(body.style.getPropertyValue('--dsw-appearance-blur')).toBe('10px')
+      expect(body.style.getPropertyValue('--dsw-appearance-glass-filter')).toBe('blur(8px) saturate(150%)')
+      expect(html.hasAttribute('data-dsw-has-bg')).toBe(true)
+      expect(html.hasAttribute('data-dsw-translucent-surface')).toBe(true)
+      expect(body.hasAttribute('data-dsw-translucent-sidebar')).toBe(true)
+    } finally {
+      applier.dispose()
+    }
+  })
+
+  it('lowPowerMode: "on" disables blur filters and pauses video while preserving colors, background, and opacity', async () => {
+    const playMock = HTMLMediaElement.prototype.play as ReturnType<typeof vi.fn>
+    const pauseMock = HTMLMediaElement.prototype.pause as ReturnType<typeof vi.fn>
+    playMock.mockClear()
+    pauseMock.mockClear()
+
+    const { ctx, overrideTokens } = fakeCtx()
+    const applier = new AppearanceApplier(ctx)
+    try {
+      const body = document.body
+
+      const base = full({
+        lowPowerMode: 'off',
+        accent: '#4176e6',
+        backgroundImage: 'data:image/png;base64,AAAA',
+        backgroundVideo: 'vid-low-power',
+        backgroundOpacity: 0.65,
+        scrim: 0.3,
+        backgroundBlur: 14,
+        glassBlur: 12,
+        surfaceAlpha: 0.7,
+      })
+
+      applier.apply(base)
+      videoMock.resolveLoad!(new Blob(['v'], { type: 'video/mp4' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+      expect(playMock).toHaveBeenCalled()
+      expect(body.style.getPropertyValue('--dsw-appearance-blur')).toBe('14px')
+      expect(body.style.getPropertyValue('--dsw-appearance-glass-filter')).toBe('blur(12px) saturate(150%)')
+
+      playMock.mockClear()
+      pauseMock.mockClear()
+      overrideTokens.mockClear()
+
+      applier.apply({ ...base, lowPowerMode: 'on' })
+      expect(body.style.getPropertyValue('--dsw-appearance-blur')).toBe('0px')
+      expect(body.style.getPropertyValue('--dsw-appearance-glass-filter')).toBe('none')
+      expect(body.style.getPropertyValue('--dsw-mask-blur')).toBe('blur(0px)')
+      expect(body.style.getPropertyValue('--dsw-menu-backdrop-filter')).toBe('none')
+      expect(pauseMock).toHaveBeenCalled()
+      expect(playMock).not.toHaveBeenCalled()
+      // Theme colors, background image, opacity, scrim, and translucency stay intact
+      expect(body.style.getPropertyValue('--dsw-appearance-bg-image')).toBe('url("data:image/png;base64,AAAA")')
+      expect(body.style.getPropertyValue('--dsw-appearance-bg-opacity')).toBe('0.65')
+      expect(body.style.getPropertyValue('--dsw-appearance-scrim')).toBe('0.3')
+      expect(body.hasAttribute('data-dsw-accent-ink-light')).toBe(true)
+      expect(document.documentElement.hasAttribute('data-dsw-translucent-surface')).toBe(true)
+      expect(overrideTokens).toHaveBeenCalledTimes(1)
+
+      // Loading a new video while lowPowerMode is 'on' avoids autoplay and pauses on loadeddata
+      pauseMock.mockClear()
+      applier.apply({ ...base, lowPowerMode: 'on', backgroundVideo: 'vid-low-power-2' })
+      videoMock.resolveLoad!(new Blob(['v2'], { type: 'video/mp4' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+      const videoEl = document.getElementById(BG_LAYER_ID)?.querySelector('video')
+      expect(videoEl?.autoplay).toBe(false)
+      expect(videoEl?.preload).toBe('auto')
+      expect(playMock).not.toHaveBeenCalled()
+      videoEl?.onloadeddata?.(new Event('loadeddata'))
+      expect(pauseMock).toHaveBeenCalled()
+    } finally {
+      applier.dispose()
+    }
+  })
+
+  it('lowPowerMode: "auto" reacts to matchMedia changes while "off" ignores them yet still pauses on hidden tab', async () => {
+    const playMock = HTMLMediaElement.prototype.play as ReturnType<typeof vi.fn>
+    const pauseMock = HTMLMediaElement.prototype.pause as ReturnType<typeof vi.fn>
+    playMock.mockClear()
+    pauseMock.mockClear()
+
+    type MqlListener = (event: MediaQueryListEvent) => void
+    const prevMatchMedia = window.matchMedia
+    const prevHidden = Object.getOwnPropertyDescriptor(document, 'hidden')
+    let isHidden = false
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => isHidden })
+
+    const queries = new Map<string, {
+      matches: boolean
+      media: string
+      addEventListener: ReturnType<typeof vi.fn>
+      removeEventListener: ReturnType<typeof vi.fn>
+      emit: (next: boolean) => void
+    }>()
+    const getQuery = (q: string) => {
+      let entry = queries.get(q)
+      if (!entry) {
+        const listeners = new Set<MqlListener>()
+        entry = {
+          matches: false,
+          media: q,
+          addEventListener: vi.fn((type: string, cb: MqlListener) => {
+            if (type === 'change') listeners.add(cb)
+          }),
+          removeEventListener: vi.fn((type: string, cb: MqlListener) => {
+            if (type === 'change') listeners.delete(cb)
+          }),
+          emit(next: boolean) {
+            this.matches = next
+            const ev = { matches: next, media: q } as MediaQueryListEvent
+            for (const cb of [...listeners]) cb(ev)
+          },
+        }
+        queries.set(q, entry)
+      }
+      return entry
+    }
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((q: string) => getQuery(q)),
+    })
+
+    const { ctx } = fakeCtx()
+    const applier = new AppearanceApplier(ctx)
+    try {
+      const body = document.body
+      applier.apply(full({
+        lowPowerMode: 'auto',
+        backgroundBlur: 12,
+        glassBlur: 10,
+        backgroundVideo: 'vid-auto',
+      }))
+      videoMock.resolveLoad!(new Blob(['v'], { type: 'video/mp4' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+
+      expect(body.style.getPropertyValue('--dsw-appearance-blur')).toBe('12px')
+      expect(body.style.getPropertyValue('--dsw-appearance-glass-filter')).toBe('blur(10px) saturate(150%)')
+      expect(playMock).toHaveBeenCalled()
+
+      // prefers-reduced-transparency: reduce -> true activates low-power mode
+      pauseMock.mockClear()
+      playMock.mockClear()
+      getQuery('(prefers-reduced-transparency: reduce)').emit(true)
+      expect(body.style.getPropertyValue('--dsw-appearance-blur')).toBe('0px')
+      expect(body.style.getPropertyValue('--dsw-appearance-glass-filter')).toBe('none')
+      expect(body.style.getPropertyValue('--dsw-mask-blur')).toBe('blur(0px)')
+      expect(body.style.getPropertyValue('--dsw-menu-backdrop-filter')).toBe('none')
+      expect(pauseMock).toHaveBeenCalled()
+
+      // Reverting restores blur and resumes video
+      getQuery('(prefers-reduced-transparency: reduce)').emit(false)
+      expect(body.style.getPropertyValue('--dsw-appearance-blur')).toBe('12px')
+      expect(body.style.getPropertyValue('--dsw-appearance-glass-filter')).toBe('blur(10px) saturate(150%)')
+      expect(playMock).toHaveBeenCalled()
+
+      // prefers-reduced-motion: reduce -> true activates low-power mode
+      pauseMock.mockClear()
+      getQuery('(prefers-reduced-motion: reduce)').emit(true)
+      expect(body.style.getPropertyValue('--dsw-appearance-blur')).toBe('0px')
+      expect(body.style.getPropertyValue('--dsw-appearance-glass-filter')).toBe('none')
+      expect(pauseMock).toHaveBeenCalled()
+
+      // lowPowerMode: 'off' ignores reduced-motion & reduced-transparency for blur
+      playMock.mockClear()
+      applier.apply(full({
+        lowPowerMode: 'off',
+        backgroundBlur: 12,
+        glassBlur: 10,
+        backgroundVideo: 'vid-auto',
+      }))
+      expect(body.style.getPropertyValue('--dsw-appearance-blur')).toBe('12px')
+      expect(body.style.getPropertyValue('--dsw-appearance-glass-filter')).toBe('blur(10px) saturate(150%)')
+      expect(playMock).toHaveBeenCalled()
+
+      getQuery('(prefers-reduced-transparency: reduce)').emit(true)
+      expect(body.style.getPropertyValue('--dsw-appearance-blur')).toBe('12px')
+      expect(body.style.getPropertyValue('--dsw-appearance-glass-filter')).toBe('blur(10px) saturate(150%)')
+
+      // Hidden tab still pauses video even when lowPowerMode is 'off'
+      pauseMock.mockClear()
+      isHidden = true
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(pauseMock).toHaveBeenCalled()
+    } finally {
+      applier.dispose()
+      if (prevHidden) Object.defineProperty(document, 'hidden', prevHidden)
+      else delete (document as unknown as { hidden?: boolean }).hidden
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: prevMatchMedia,
+      })
+    }
+  })
+
+  it('visibilitychange pauses and resumes video, and dispose() removes listeners so post-dispose events are no-ops', async () => {
+    const playMock = HTMLMediaElement.prototype.play as ReturnType<typeof vi.fn>
+    const pauseMock = HTMLMediaElement.prototype.pause as ReturnType<typeof vi.fn>
+    playMock.mockClear()
+    pauseMock.mockClear()
+
+    const prevMatchMedia = window.matchMedia
+    const prevHidden = Object.getOwnPropertyDescriptor(document, 'hidden')
+    let isHidden = false
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => isHidden })
+
+    const mqls = new Map<string, {
+      matches: boolean
+      media: string
+      addEventListener: ReturnType<typeof vi.fn>
+      removeEventListener: ReturnType<typeof vi.fn>
+    }>()
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn((q: string) => {
+        let mql = mqls.get(q)
+        if (!mql) {
+          mql = {
+            matches: false,
+            media: q,
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+          }
+          mqls.set(q, mql)
+        }
+        return mql
+      }),
+    })
+
+    const { ctx, overrideTokens } = fakeCtx()
+    const applier = new AppearanceApplier(ctx)
+    try {
+      applier.apply(full({
+        lowPowerMode: 'off',
+        backgroundVideo: 'vid-vis',
+        backgroundBlur: 8,
+      }))
+      videoMock.resolveLoad!(new Blob(['v'], { type: 'video/mp4' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+
+      playMock.mockClear()
+      pauseMock.mockClear()
+
+      isHidden = true
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(pauseMock).toHaveBeenCalledTimes(1)
+      expect(playMock).not.toHaveBeenCalled()
+
+      isHidden = false
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(playMock).toHaveBeenCalledTimes(1)
+
+      applier.dispose()
+      expect(mqls.get('(prefers-reduced-motion: reduce)')?.removeEventListener).toHaveBeenCalledTimes(1)
+      expect(mqls.get('(prefers-reduced-transparency: reduce)')?.removeEventListener).toHaveBeenCalledTimes(1)
+
+      playMock.mockClear()
+      pauseMock.mockClear()
+      overrideTokens.mockClear()
+
+      isHidden = true
+      document.dispatchEvent(new Event('visibilitychange'))
+      applier.apply(full({ backgroundBlur: 10, accent: '#4176e6' }))
+
+      expect(pauseMock).not.toHaveBeenCalled()
+      expect(playMock).not.toHaveBeenCalled()
+      expect(overrideTokens).not.toHaveBeenCalled()
+      expect(document.getElementById(STYLE_ID)).toBeNull()
+      expect(document.getElementById(BG_LAYER_ID)).toBeNull()
+    } finally {
+      applier.dispose()
+      if (prevHidden) Object.defineProperty(document, 'hidden', prevHidden)
+      else delete (document as unknown as { hidden?: boolean }).hidden
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: prevMatchMedia,
+      })
     }
   })
 })

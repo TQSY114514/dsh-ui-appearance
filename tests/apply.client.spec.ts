@@ -8,20 +8,41 @@ import { createAppearanceRowStore } from '../src/client/settings-store.ts'
 import * as videoStore from '../src/client/video-store.ts'
 import type { AppearanceCustomizerInjected } from '../src/client/AppearanceCustomizerRow.tsx'
 
-/** Minimal cordis client context: runs effects synchronously, captures the row registration. */
-function fakeCtx() {
+/** Minimal cordis client context: runs effects synchronously, captures the section registration. */
+function fakeCtx(overrides?: {
+  bind?: (ns: string) => (key: string) => string
+  inject?: (name: string, factory: () => unknown) => unknown
+  register?: (options: Record<string, unknown>, component: unknown) => unknown
+}) {
+  let injectName: string | undefined
   let registerOptions: Record<string, unknown> | undefined
   const overrideTokens = vi.fn(() => vi.fn())
   const ctx = {
     effect: (fn: () => void) => { fn() },
-    locale: { register: () => () => {} },
+    locale: {
+      register: () => () => {},
+      ...(overrides?.bind !== undefined ? { bind: overrides.bind } : {}),
+    },
     slots: {
-      inject: (_name: string, factory: () => unknown) => { factory() },
-      register: (options: Record<string, unknown>, _component: unknown) => { registerOptions = options },
+      inject: (name: string, factory: () => unknown) => {
+        injectName = name
+        if (overrides?.inject) return overrides.inject(name, factory)
+        return factory()
+      },
+      register: (options: Record<string, unknown>, component: unknown) => {
+        registerOptions = options
+        if (overrides?.register) return overrides.register(options, component)
+        return undefined
+      },
     },
     theme: { overrideTokens },
   }
-  return { ctx: ctx as unknown as Parameters<typeof apply>[0], registerOptions: () => registerOptions, overrideTokens }
+  return {
+    ctx: ctx as unknown as Parameters<typeof apply>[0],
+    injectName: () => injectName,
+    registerOptions: () => registerOptions,
+    overrideTokens,
+  }
 }
 
 function mount() {
@@ -201,5 +222,87 @@ describe('apply write path (localStorage)', () => {
     expect(storedSettings()?.sidebarOpaque).toBe(true)
     expect(store.getSnapshot().settings.sidebarAlpha).toBe(1)
     expect(store.getSnapshot().settings.sidebarOpaque).toBe(true)
+  })
+
+  it('registers into settings.section with id appearance, order 5, and localized label', () => {
+    const boundCtx = fakeCtx({
+      bind: (ns: string) => (key: string) => `${ns}:${key}`,
+    })
+    apply(boundCtx.ctx)
+    expect(boundCtx.injectName()).toBe('settings.section')
+    const boundOpts = boundCtx.registerOptions()
+    expect(boundOpts).toBeDefined()
+    expect(boundOpts?.name).toBe('settings.section')
+    expect(boundOpts?.id).toBe('appearance')
+    expect(boundOpts?.order).toBe(5)
+    expect((boundOpts!.label as () => string)()).toBe('settings.appearance:nav.title')
+
+    const fallbackCtx = fakeCtx()
+    apply(fallbackCtx.ctx)
+    const fallbackOpts = fallbackCtx.registerOptions()
+    expect((fallbackOpts!.label as () => string)()).toBe('外观定制')
+  })
+
+  it('survives synchronous slots.inject and slots.register failures with console.warn', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, preset: 'midnight', dark: { ...DEFAULT_SETTINGS.dark, accent: '#7c9cff', preset: 'midnight' } }))
+    const injectFailCtx = fakeCtx({
+      inject: () => { throw new Error('inject boom') },
+    })
+    expect(() => apply(injectFailCtx.ctx)).not.toThrow()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(injectFailCtx.overrideTokens).toHaveBeenCalled()
+
+    warn.mockClear()
+    const registerFailCtx = fakeCtx({
+      register: () => { throw new Error('register boom') },
+    })
+    expect(() => apply(registerFailCtx.ctx)).not.toThrow()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(registerFailCtx.overrideTokens).toHaveBeenCalled()
+  })
+
+  it('applyPatch merges valid fields in one write, syncs sidebarOpaque, and rejects invalid values', () => {
+    const { store, face } = mount()
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+
+    face.applyPatch!({
+      sidebarAlpha: 0.4,
+      lowPowerMode: 'on',
+      backgroundOpacity: 5,
+      surfaceAlpha: 'bad' as unknown as number,
+    })
+
+    expect(setItem).toHaveBeenCalledTimes(1)
+    const snap = store.getSnapshot().settings
+    expect(snap.sidebarAlpha).toBe(0.4)
+    expect(snap.sidebarOpaque).toBe(false)
+    expect(snap.lowPowerMode).toBe('on')
+    expect(snap.backgroundOpacity).toBe(1)
+    expect(snap.surfaceAlpha).toBe(1)
+    expect(storedSettings()?.sidebarOpaque).toBe(false)
+  })
+
+  it('set flushes immediately for enabled and lowPowerMode toggles', () => {
+    const { store, face, overrideTokens } = mount()
+    face.applyPreset('midnight')
+    overrideTokens.mockClear()
+
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 42)
+    const cancelRaf = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+
+    face.set('lowPowerMode', 'on')
+    expect(store.getSnapshot().settings.lowPowerMode).toBe('on')
+    expect(storedSettings()?.lowPowerMode).toBe('on')
+    expect(cancelRaf).toHaveBeenCalledWith(42)
+    expect(overrideTokens).toHaveBeenCalledTimes(1)
+
+    raf.mockClear()
+    cancelRaf.mockClear()
+    face.set('enabled', false)
+    expect(store.getSnapshot().settings.enabled).toBe(false)
+    expect(storedSettings()?.enabled).toBe(false)
+    expect(cancelRaf).toHaveBeenCalledWith(42)
   })
 })

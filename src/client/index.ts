@@ -4,8 +4,8 @@
  * its hard-coded product namespaces to browser clients, so a third-party
  * namespace cannot be written through the settings RPC), projects every
  * change onto the document through the DOM applier (theme token overrides +
- * background layer), and registers the customizer row into the settings
- * General section. Settings writes are synchronous: update the section,
+ * background layer), and registers the customizer section into the settings
+ * section slot. Settings writes are synchronous: update the section,
  * persist it, publish to the store and the applier. Background media live in
  * IndexedDB as blobs (settings only carry record keys) and resolve
  * asynchronously inside the applier. Cross-tab sync rides the `storage`
@@ -14,7 +14,7 @@
 import type { BoundActions } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 // Type-only: pulls the locale and theme Context merges plus the settings
-// slot declarations ('settings.general.item' lives in the settings domain's
+// slot declarations ('settings.section' lives in the settings domain's
 // client contract). No settings scope: the gateway refuses non-product
 // namespaces, so settings persist in localStorage instead.
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -100,7 +100,7 @@ function migrateLegacyImage(read: () => string, commitSwap: (key: string) => voi
 
 /**
  * Client plugin body: load the persisted section, mount the DOM applier, and
- * register the customizer row into the General section.
+ * register the customizer into the settings section slot.
  * @param ctx - client cordis context.
  */
 export function apply(ctx: ClientContext): void {
@@ -228,6 +228,27 @@ export function apply(ctx: ClientContext): void {
     }
     current = patch
     commit()
+    if (field === 'enabled' || field === 'lowPowerMode') {
+      flushApply()
+    }
+  }
+  const applyPatch = (partial: Partial<AppearanceSettings>): void => {
+    const merged: Record<string, unknown> = { ...current, ...partial }
+    if (
+      partial !== null
+      && typeof partial === 'object'
+      && 'sidebarOpaque' in partial
+      && !('sidebarAlpha' in partial)
+      && typeof partial.sidebarOpaque === 'boolean'
+    ) {
+      const surfaceAlpha = typeof merged.surfaceAlpha === 'number' && Number.isFinite(merged.surfaceAlpha)
+        ? Math.min(1, Math.max(0, merged.surfaceAlpha))
+        : current.surfaceAlpha
+      merged.sidebarAlpha = partial.sidebarOpaque ? 1 : surfaceAlpha
+    }
+    current = sanitizeSettings(merged)
+    commit()
+    flushApply()
   }
   const setModeRole = (mode: ThemeMode, role: AppearanceRole, value: string): void => {
     const patch = { ...current }
@@ -356,18 +377,34 @@ export function apply(ctx: ClientContext): void {
     // Replay a decode failure that landed before the row's store was bound.
     if (videoPlaybackError) actions.setVideoPlaybackError(true)
     return {
-      set, setModeRole, setImage, setVideo,
+      set, applyPatch, setModeRole, setImage, setVideo,
       applyModePreset, applyModeColors, resetMode,
       applyPreset, applyColors, resetAll,
     }
   }
 
-  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
-    name: 'settings.general.item',
-    id: 'appearance-custom',
-    order: 1000,
-    store,
-    locale: SETTINGS_NS,
-    inject: injected,
-  }, AppearanceCustomizerRow))
+  const translate = typeof ctx.locale.bind === 'function'
+    ? ctx.locale.bind(SETTINGS_NS)
+    : (key: AppearanceKey) => zh[key] ?? en[key] ?? key
+
+  try {
+    ctx.slots.inject('settings.section', () => {
+      try {
+        return ctx.slots.register({
+          name: 'settings.section',
+          id: 'appearance',
+          order: 5,
+          label: () => translate('nav.title'),
+          locale: SETTINGS_NS,
+          store,
+          inject: injected,
+        }, AppearanceCustomizerRow)
+      } catch (error) {
+        console.warn('[dsh-ui-appearance] Failed to register settings section:', error)
+        return undefined
+      }
+    })
+  } catch (error) {
+    console.warn('[dsh-ui-appearance] Failed to inject settings section:', error)
+  }
 }

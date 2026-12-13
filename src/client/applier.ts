@@ -13,6 +13,7 @@ import { DEFAULT_SETTINGS } from '../appearance-settings.ts'
 import { accentOnInk, buildTokenOverrides, bubbleInk, composerButtonColors, onInk, OVERRIDE_SOURCE, primaryButtonInk, selectionColors } from './tokens.ts'
 import { mixHex, withAlpha } from './color.ts'
 import { getImage } from './image-store.ts'
+import { HOST_SELECTORS, THIRD_PARTY_SELECTORS } from './host-selectors.ts'
 import { getVideo } from './video-store.ts'
 
 /** Background layer element id (the stylesheet targets it). */
@@ -115,7 +116,7 @@ const SHEET = `
   pointer-events: none;
   background-color: var(--dsw-appearance-bg-base-light, #ffffff);
 }
-:is(html[data-ds-dark-theme], html[data-theme="dark"], body[data-ds-dark-theme], body[data-theme="dark"]) #${BG_LAYER_ID} {
+${HOST_SELECTORS.darkModeRoot} #${BG_LAYER_ID} {
   background-color: var(--dsw-appearance-bg-base-dark, #151517);
 }
 #${BG_LAYER_ID}::before {
@@ -155,7 +156,7 @@ const SHEET = `
     rgba(255, 255, 255, var(--dsw-appearance-scrim, 0)) 100%
   );
 }
-:is(html[data-ds-dark-theme], html[data-theme="dark"], body[data-ds-dark-theme], body[data-theme="dark"]) #${BG_LAYER_ID}::after {
+${HOST_SELECTORS.darkModeRoot} #${BG_LAYER_ID}::after {
   background: linear-gradient(
     rgba(8, 10, 18, var(--dsw-appearance-scrim, 0)) 0%,
     rgba(8, 10, 18, var(--dsw-appearance-scrim, 0)) 100%
@@ -172,12 +173,10 @@ const SHEET = `
    When background media is active (data-dsw-has-bg), punch out the Windows frame
    and its drag strip to transparent so the wallpaper reveals through the main canvas,
    aligning Windows desktop behavior with Web and macOS. */
-html[data-dsw-has-bg][data-windows-titlebar] [class*="_frame"],
-html[data-dsw-has-bg] [data-windows-titlebar] [class*="_frame"] {
+${HOST_SELECTORS.windowsTitlebarFrame} {
   background: transparent !important;
 }
-html[data-dsw-has-bg][data-windows-titlebar] [class*="_frame"]:before,
-html[data-dsw-has-bg] [data-windows-titlebar] [class*="_frame"]:before {
+${HOST_SELECTORS.windowsTitlebarFrameBefore} {
   background: transparent !important;
 }
 /* Right-sidebar fullscreen backdrop & occluded-column suppression (Issue #53):
@@ -200,15 +199,15 @@ html[data-dsw-has-bg] [data-windows-titlebar] [class*="_frame"]:before {
       fullscreen panel stops at --dsh-windows-sidebar-width, so _sidebarCol
       stays visible; in narrow drawer mode ([data-sidebar-drawer]) the drawer
       sits at z-index 71 above fullscreen and stays interactive. */
-html:is([data-dsw-has-bg], [data-dsw-translucent-surface]) #root [data-sidebar-right-panel="fullscreen"][data-sidebar-right-open] {
+${HOST_SELECTORS.rightbarFullscreenPanel} {
   background: transparent !important;
 }
-html:is([data-dsw-has-bg], [data-dsw-translucent-surface]) #root [class*="_frame"][data-rightbar-fullscreen] > [class*="_centerCol"] {
+${HOST_SELECTORS.rightbarFullscreenCenterCol} {
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
 }
-html:not([data-windows-titlebar]):is([data-dsw-has-bg], [data-dsw-translucent-surface]) body:not([data-windows-titlebar]) #root [class*="_frame"][data-rightbar-fullscreen]:not([data-sidebar-drawer]) > :is([class*="_sidebarCol"], [class*="_leadingSeat"]) {
+${HOST_SELECTORS.rightbarFullscreenSidebarCol} {
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
@@ -217,17 +216,17 @@ html:not([data-windows-titlebar]):is([data-dsw-has-bg], [data-dsw-translucent-su
   background: var(--dsw-appearance-selection-bg-light, var(--dsw-alias-brand-primary));
   color: var(--dsw-appearance-selection-fg-light, var(--dsw-alias-label-primary-foreground));
 }
-#root :is([class*="_bubble"], [class*="bubble" i]):not([data-side]):not([data-portal])::selection,
-#root :is([class*="_bubble"], [class*="bubble" i]):not([data-side]):not([data-portal]) ::selection {
+#root ${HOST_SELECTORS.userBubble}::selection,
+#root ${HOST_SELECTORS.userBubble} ::selection {
   background: var(--dsw-appearance-bubble-selection-bg-light, var(--dsw-alias-brand-primary));
   color: var(--dsw-appearance-bubble-selection-fg-light, var(--dsw-alias-label-primary-foreground));
 }
-:is(html[data-ds-dark-theme], html[data-theme="dark"], body[data-ds-dark-theme], body[data-theme="dark"]) #root ::selection {
+${HOST_SELECTORS.darkModeRoot} #root ::selection {
   background: var(--dsw-appearance-selection-bg-dark, var(--dsw-alias-brand-primary));
   color: var(--dsw-appearance-selection-fg-dark, var(--dsw-alias-label-primary-foreground));
 }
-:is(html[data-ds-dark-theme], html[data-theme="dark"], body[data-ds-dark-theme], body[data-theme="dark"]) #root :is([class*="_bubble"], [class*="bubble" i]):not([data-side]):not([data-portal])::selection,
-:is(html[data-ds-dark-theme], html[data-theme="dark"], body[data-ds-dark-theme], body[data-theme="dark"]) #root :is([class*="_bubble"], [class*="bubble" i]):not([data-side]):not([data-portal]) ::selection {
+${HOST_SELECTORS.darkModeRoot} #root ${HOST_SELECTORS.userBubble}::selection,
+${HOST_SELECTORS.darkModeRoot} #root ${HOST_SELECTORS.userBubble} ::selection {
   background: var(--dsw-appearance-bubble-selection-bg-dark, var(--dsw-alias-brand-primary));
   color: var(--dsw-appearance-bubble-selection-fg-dark, var(--dsw-alias-label-primary-foreground));
 }
@@ -259,19 +258,19 @@ body[data-dsw-sliding] * {
    foreground tokens at --dsw-alias-label-primary inside the bubble ensures
    reference chips always inherit the bubble's readable foreground ink, while a
    subtle translucent pill + underline preserves chip distinction. */
-#root :is([class*="_bubble"], [class*="bubble" i]):not([data-side]):not([data-portal]) {
+#root ${HOST_SELECTORS.userBubble} {
   --dsw-alias-state-business-primary: var(--dsw-alias-label-primary);
   --dsw-alias-brand-primary: var(--dsw-alias-label-primary);
   --dsw-alias-label-primary-foreground: var(--dsw-alias-label-primary-inverted);
 }
-#root :is([class*="_bubble"], [class*="bubble" i]):not([data-side]):not([data-portal]) [class*="refChip"] {
+#root ${HOST_SELECTORS.userBubble} ${HOST_SELECTORS.userBubbleRefChip} {
   background: color-mix(in srgb, var(--dsw-alias-label-primary) 14%, transparent);
   padding: 1px 6px;
   border-radius: 6px;
   text-decoration: underline;
   text-underline-offset: 2px;
 }
-html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-bubble-ink-light]:not([data-ds-dark-theme]):not([data-theme="dark"]) #root :is([class*="_bubble"], [class*="bubble" i]):not([data-side]):not([data-portal]) {
+${HOST_SELECTORS.lightModeRootGuard} body[data-dsw-bubble-ink-light]:not([data-ds-dark-theme]):not([data-theme="dark"]) #root ${HOST_SELECTORS.userBubble} {
   --dsw-alias-label-primary: var(--dsw-appearance-bubble-ink-light);
   --dsw-alias-label-secondary: var(--dsw-appearance-bubble-ink-light);
   --dsw-alias-state-business-primary: var(--dsw-appearance-bubble-ink-light);
@@ -279,12 +278,12 @@ html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-bubble-ink
   --dsw-alias-label-primary-inverted: var(--dsw-appearance-bubble-ink-fg-light);
   --dsw-alias-label-primary-foreground: var(--dsw-appearance-bubble-ink-fg-light);
 }
-html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-bubble-ink-light]:not([data-ds-dark-theme]):not([data-theme="dark"]) #root :is([class*="_bubble"], [class*="bubble" i]):not([data-side]):not([data-portal]) a {
+${HOST_SELECTORS.lightModeRootGuard} body[data-dsw-bubble-ink-light]:not([data-ds-dark-theme]):not([data-theme="dark"]) #root ${HOST_SELECTORS.userBubble} a {
   color: inherit;
   text-decoration: underline;
 }
-:is(html[data-ds-dark-theme], html[data-theme="dark"]) body[data-dsw-bubble-ink-dark] #root :is([class*="_bubble"], [class*="bubble" i]):not([data-side]):not([data-portal]),
-:is(body[data-ds-dark-theme], body[data-theme="dark"])[data-dsw-bubble-ink-dark] #root :is([class*="_bubble"], [class*="bubble" i]):not([data-side]):not([data-portal]) {
+${HOST_SELECTORS.darkModeHtmlRoot} body[data-dsw-bubble-ink-dark] #root ${HOST_SELECTORS.userBubble},
+${HOST_SELECTORS.darkModeBodyRoot}[data-dsw-bubble-ink-dark] #root ${HOST_SELECTORS.userBubble} {
   --dsw-alias-label-primary: var(--dsw-appearance-bubble-ink-dark);
   --dsw-alias-label-secondary: var(--dsw-appearance-bubble-ink-dark);
   --dsw-alias-state-business-primary: var(--dsw-appearance-bubble-ink-dark);
@@ -292,8 +291,8 @@ html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-bubble-ink
   --dsw-alias-label-primary-inverted: var(--dsw-appearance-bubble-ink-fg-dark);
   --dsw-alias-label-primary-foreground: var(--dsw-appearance-bubble-ink-fg-dark);
 }
-:is(html[data-ds-dark-theme], html[data-theme="dark"]) body[data-dsw-bubble-ink-dark] #root :is([class*="_bubble"], [class*="bubble" i]):not([data-side]):not([data-portal]) a,
-:is(body[data-ds-dark-theme], body[data-theme="dark"])[data-dsw-bubble-ink-dark] #root :is([class*="_bubble"], [class*="bubble" i]):not([data-side]):not([data-portal]) a {
+${HOST_SELECTORS.darkModeHtmlRoot} body[data-dsw-bubble-ink-dark] #root ${HOST_SELECTORS.userBubble} a,
+${HOST_SELECTORS.darkModeBodyRoot}[data-dsw-bubble-ink-dark] #root ${HOST_SELECTORS.userBubble} a {
   color: inherit;
   text-decoration: underline;
 }
@@ -304,29 +303,11 @@ html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-bubble-ink
    explicit accent badges), covering both #root and body-level portals while
    leaving neutral label-primary consumers (QuestionComposer checkboxes,
    step indicators, danger buttons) paired with global text. */
-html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-accent-ink-light]:not([data-ds-dark-theme]):not([data-theme="dark"]) :is(
-  button:is([class*="_primary"]:not([class*="danger" i]), [class*="_info"], [class*="_chipActive"]),
-  a[class*="_primary"],
-  [role="switch"][aria-checked="true"],
-  input:checked + [class*="_indicator"],
-  [data-dsw-accent-surface]
-) {
+${HOST_SELECTORS.lightModeRootGuard} body[data-dsw-accent-ink-light]:not([data-ds-dark-theme]):not([data-theme="dark"]) ${HOST_SELECTORS.accentSurfaceControls} {
   --dsw-alias-label-primary-foreground: var(--dsw-appearance-accent-ink-light);
 }
-:is(html[data-ds-dark-theme], html[data-theme="dark"]) body[data-dsw-accent-ink-dark] :is(
-  button:is([class*="_primary"]:not([class*="danger" i]), [class*="_info"], [class*="_chipActive"]),
-  a[class*="_primary"],
-  [role="switch"][aria-checked="true"],
-  input:checked + [class*="_indicator"],
-  [data-dsw-accent-surface]
-),
-:is(body[data-ds-dark-theme], body[data-theme="dark"])[data-dsw-accent-ink-dark] :is(
-  button:is([class*="_primary"]:not([class*="danger" i]), [class*="_info"], [class*="_chipActive"]),
-  a[class*="_primary"],
-  [role="switch"][aria-checked="true"],
-  input:checked + [class*="_indicator"],
-  [data-dsw-accent-surface]
-) {
+${HOST_SELECTORS.darkModeHtmlRoot} body[data-dsw-accent-ink-dark] ${HOST_SELECTORS.accentSurfaceControls},
+${HOST_SELECTORS.darkModeBodyRoot}[data-dsw-accent-ink-dark] ${HOST_SELECTORS.accentSurfaceControls} {
   --dsw-alias-label-primary-foreground: var(--dsw-appearance-accent-ink-dark);
 }
 /* Solid tags legibility (Issue: Agent Presets "新任务默认"):
@@ -336,7 +317,7 @@ html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-accent-ink
    transparent at surfaceAlpha: 0), the text in solid tags becomes invisible
    against the opaque label-primary pill. Enforce the high-contrast inverted
    label ink on all solid tags. */
-:is(#root, body) [data-tone='solid'] {
+:is(#root, body) ${HOST_SELECTORS.solidTag} {
   color: var(--dsw-alias-label-primary-inverted) !important;
 }
 /* dsh-better-sidebar (verified on 0.30.1 / 0.33.0) checked switch thumbs & solid buttons:
@@ -356,31 +337,22 @@ html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-accent-ink
      .pluginCopyBtn:hover (whose fill switches to --dsw-alias-button-primary-hover)
      to --dsw-appearance-primary-hover-ink-{light,dark}.
    - High attribute/class specificity + !important beats late-injected sheets. */
-html[data-dsw-translucent-modal]:not([data-ds-dark-theme]):not([data-theme="dark"]) body:not([data-ds-dark-theme]):not([data-theme="dark"]) :is([role="dialog"], [aria-modal="true"], [data-shortcut-modal="settings"]) :is(
-  [class*="_cardOn"] [class*="_cardSwitchThumb"],
-  input:checked + [class*="_switchTrack"] [class*="_switchThumb"]
-) {
+${HOST_SELECTORS.lightModeRootGuard}[data-dsw-translucent-modal] ${HOST_SELECTORS.lightModeBodyGuard} :is([role="dialog"], [aria-modal="true"], [data-shortcut-modal="settings"]) ${THIRD_PARTY_SELECTORS.betterSidebar.checkedSwitchThumbs} {
   background: var(--dsw-appearance-primary-fill-ink-light) !important;
 }
-html[data-dsw-translucent-modal]:is([data-ds-dark-theme], [data-theme="dark"]) :is([role="dialog"], [aria-modal="true"], [data-shortcut-modal="settings"]) :is(
-  [class*="_cardOn"] [class*="_cardSwitchThumb"],
-  input:checked + [class*="_switchTrack"] [class*="_switchThumb"]
-),
-html[data-dsw-translucent-modal] body:is([data-ds-dark-theme], [data-theme="dark"]) :is([role="dialog"], [aria-modal="true"], [data-shortcut-modal="settings"]) :is(
-  [class*="_cardOn"] [class*="_cardSwitchThumb"],
-  input:checked + [class*="_switchTrack"] [class*="_switchThumb"]
-) {
+${HOST_SELECTORS.darkModeHtmlRoot}[data-dsw-translucent-modal] :is([role="dialog"], [aria-modal="true"], [data-shortcut-modal="settings"]) ${THIRD_PARTY_SELECTORS.betterSidebar.checkedSwitchThumbs},
+html[data-dsw-translucent-modal] ${HOST_SELECTORS.darkModeBodyRoot} :is([role="dialog"], [aria-modal="true"], [data-shortcut-modal="settings"]) ${THIRD_PARTY_SELECTORS.betterSidebar.checkedSwitchThumbs} {
   background: var(--dsw-appearance-primary-fill-ink-dark) !important;
 }
-html[data-dsw-translucent-modal] :is([class*="_popupDialog"], [class*="_pluginModal"]) button:is([class$="_done"], [class*="_done "], [class*="_done_"]),
-html[data-dsw-translucent-modal] :is([class*="_popupDialog"], [class*="_pluginModal"]) button[class*="_pluginCopyBtn"] {
+html[data-dsw-translucent-modal] ${THIRD_PARTY_SELECTORS.betterSidebar.solidDoneButton},
+html[data-dsw-translucent-modal] ${THIRD_PARTY_SELECTORS.betterSidebar.pluginCopyButton} {
   color: var(--dsw-alias-label-primary-inverted) !important;
 }
-html[data-dsw-translucent-modal]:not([data-ds-dark-theme]):not([data-theme="dark"]) body:not([data-ds-dark-theme]):not([data-theme="dark"]) [class*="_pluginModal"] button[class*="_pluginCopyBtn"]:hover {
+${HOST_SELECTORS.lightModeRootGuard}[data-dsw-translucent-modal] ${HOST_SELECTORS.lightModeBodyGuard} ${THIRD_PARTY_SELECTORS.betterSidebar.pluginCopyButtonHover} {
   color: var(--dsw-appearance-primary-hover-ink-light) !important;
 }
-html[data-dsw-translucent-modal]:is([data-ds-dark-theme], [data-theme="dark"]) [class*="_pluginModal"] button[class*="_pluginCopyBtn"]:hover,
-html[data-dsw-translucent-modal] body:is([data-ds-dark-theme], [data-theme="dark"]) [class*="_pluginModal"] button[class*="_pluginCopyBtn"]:hover {
+${HOST_SELECTORS.darkModeHtmlRoot}[data-dsw-translucent-modal] ${THIRD_PARTY_SELECTORS.betterSidebar.pluginCopyButtonHover},
+html[data-dsw-translucent-modal] ${HOST_SELECTORS.darkModeBodyRoot} ${THIRD_PARTY_SELECTORS.betterSidebar.pluginCopyButtonHover} {
   color: var(--dsw-appearance-primary-hover-ink-dark) !important;
 }
 /* Deliverables & changed-files cards (translucency support):
@@ -388,9 +360,8 @@ html[data-dsw-translucent-modal] body:is([data-ds-dark-theme], [data-theme="dark
    (--dsw-static-neutral-50/850), making the "已修改 X 个文件" header and file
    chips remain opaque blocks when translucent panels are active.
    Remap them to alias module/hover tokens so they follow surfaceAlpha. */
-:is(html, body) :is([class*="card" i], [class*="root" i], [class*="file" i], [class*="header" i], [class*="deliverable" i], [class*="changes" i]),
-:is(html, body) [class*="kuvljq"],
-:is(html, body) [class*="flL80G"] {
+${THIRD_PARTY_SELECTORS.deliverables.semanticSurfaces},
+${THIRD_PARTY_SELECTORS.deliverables.legacyHashSelectors} {
   --changes-fill: var(--dsw-alias-bg-module-platform) !important;
   --changes-hover: var(--dsw-alias-interactive-bg-hover-solid) !important;
   --deliverable-fill: var(--dsw-alias-bg-module-platform) !important;
@@ -404,7 +375,7 @@ html[data-dsw-translucent-modal] body:is([data-ds-dark-theme], [data-theme="dark
    semantic --dsw-alias-bg-base / --dsw-alias-bg-layer-2 tokens so the context
    panel lets the wallpaper show through and follows surfaceAlpha / imageDark,
    while leaving stock opaque mode untouched. */
-html:is([data-dsw-has-bg], [data-dsw-translucent-surface]):not([data-ds-dark-theme]):not([data-theme="dark"]) body:not([data-ds-dark-theme]):not([data-theme="dark"]) {
+${THIRD_PARTY_SELECTORS.dshContext.lightRoot} {
   --lc-canvas: var(--dsw-alias-bg-base);
   --lc-control-track: var(--dsw-alias-bg-layer-2);
 }
@@ -415,26 +386,14 @@ html:is([data-dsw-has-bg], [data-dsw-translucent-surface]):not([data-ds-dark-the
    scope inner layer/fill/hover tokens to popoverAlpha so menu item hover/selection
    highlights and jobs popover rows remain visible even when surfaceAlpha is 0%,
    and clear the macOS opaque ._backing / [data-menu-backing] layer so chat/wallpaper shows through. */
-[data-menu-material],
-:is(#root, body) [data-menu-material],
-:is(#root, body) [class*="menu" i] {
+${HOST_SELECTORS.menuMaterial} {
   --dsw-menu-surface-fill: var(--dsw-specific-menu) !important;
   --dsw-alias-menu-group-header-fill: transparent !important;
 }
-:where(#root, body) :is([data-menu-backing], [data-menu-material] > [class*="_backing"]) {
+${HOST_SELECTORS.zeroSpecificityRoot} ${HOST_SELECTORS.menuBacking} {
   background: transparent !important;
 }
-:where(#root, body) :is(
-  [data-menu-material],
-  [data-trigger-menu],
-  [role="menu"],
-  [role="listbox"],
-  [class$="_menu"],
-  [class*="_menu "],
-  [class*="_menu_"],
-  [class*="_submenu"],
-  [class*="popover" i]
-) {
+${HOST_SELECTORS.zeroSpecificityRoot} ${HOST_SELECTORS.menuContainers} {
   --dsw-menu-surface-fill: var(--dsw-specific-menu) !important;
   --dsw-alias-menu-group-header-fill: transparent !important;
   --dsw-alias-bg-layer-1: var(--dsw-appearance-popover-l1-light);
@@ -445,17 +404,7 @@ html:is([data-dsw-has-bg], [data-dsw-translucent-surface]):not([data-ds-dark-the
   --dsw-alias-interactive-bg-hover: var(--dsw-appearance-popover-hover-light);
   --dsw-alias-interactive-bg-hover-solid: var(--dsw-appearance-popover-hover-light);
 }
-:is(html[data-ds-dark-theme], html[data-theme="dark"], body[data-ds-dark-theme], body[data-theme="dark"]) :is(
-  [data-menu-material],
-  [data-trigger-menu],
-  [role="menu"],
-  [role="listbox"],
-  [class$="_menu"],
-  [class*="_menu "],
-  [class*="_menu_"],
-  [class*="_submenu"],
-  [class*="popover" i]
-) {
+${HOST_SELECTORS.darkModeRoot} ${HOST_SELECTORS.menuContainers} {
   --dsw-alias-bg-layer-1: var(--dsw-appearance-popover-l1-dark);
   --dsw-alias-bg-layer-2: var(--dsw-appearance-popover-l2-dark);
   --dsw-alias-bg-layer-3: var(--dsw-appearance-popover-l3-dark);
@@ -477,13 +426,7 @@ html:is([data-dsw-has-bg], [data-dsw-translucent-surface]):not([data-ds-dark-the
    Only match modal/dialog root containers (never broad panel/dialog substring
    selectors, which would match inner child elements like .schemePanel or
    .dialogBody and double-paint translucent backgrounds). */
-:where(#root, body) :is(
-  [role="dialog"],
-  [aria-modal="true"],
-  [data-shortcut-modal="settings"],
-  [class$="_dialog"],
-  [class*="_dialog "]
-):not([class*="overlay" i]):not([class*="mask" i]) {
+${HOST_SELECTORS.zeroSpecificityRoot} ${HOST_SELECTORS.modalContainers} {
   --dsw-alias-bg-layer-1: var(--dsw-appearance-modal-l1-light);
   --dsw-alias-bg-layer-2: var(--dsw-appearance-modal-l2-light);
   --dsw-alias-bg-layer-3: var(--dsw-appearance-modal-l3-light);
@@ -495,13 +438,7 @@ html:is([data-dsw-has-bg], [data-dsw-translucent-surface]):not([data-ds-dark-the
   backdrop-filter: var(--dsw-appearance-glass-filter, none);
   -webkit-backdrop-filter: var(--dsw-appearance-glass-filter, none);
 }
-:is(html[data-ds-dark-theme], html[data-theme="dark"], body[data-ds-dark-theme], body[data-theme="dark"]) :is(
-  [role="dialog"],
-  [aria-modal="true"],
-  [data-shortcut-modal="settings"],
-  [class$="_dialog"],
-  [class*="_dialog "]
-):not([class*="overlay" i]):not([class*="mask" i]) {
+${HOST_SELECTORS.darkModeRoot} ${HOST_SELECTORS.modalContainers} {
   --dsw-alias-bg-layer-1: var(--dsw-appearance-modal-l1-dark);
   --dsw-alias-bg-layer-2: var(--dsw-appearance-modal-l2-dark);
   --dsw-alias-bg-layer-3: var(--dsw-appearance-modal-l3-dark);
@@ -521,7 +458,7 @@ html:is([data-dsw-has-bg], [data-dsw-translucent-surface]):not([data-ds-dark-the
    SidebarRoot directly, which would create a fixed-position containing block and trap
    Windows desktop titlebar toggle buttons) and punch out SidebarRoot's duplicate
    sidebar-fill background so sidebarAlpha stays single-layer. */
-:is(#root, body) :is([class*="_sidebarCol"], [class*="sidebarCol" i]) {
+:is(#root, body) ${HOST_SELECTORS.sidebarCol} {
   position: relative;
   --dsw-alias-interactive-bg-hover: var(--dsw-specific-sidebar-nav-item-active);
   --dsw-alias-interactive-bg-active: var(--dsw-specific-sidebar-nav-item-active);
@@ -529,7 +466,7 @@ html:is([data-dsw-has-bg], [data-dsw-translucent-surface]):not([data-ds-dark-the
   --dsw-alias-button-elevated-fill: var(--dsw-specific-sidebar-nav-item-active);
   --dsw-alias-button-floating-hover: var(--dsw-specific-sidebar-nav-item-hover);
 }
-:is(#root, body) :is([class*="_sidebarCol"], [class*="sidebarCol" i])::before {
+:is(#root, body) ${HOST_SELECTORS.sidebarCol}::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -538,26 +475,26 @@ html:is([data-dsw-has-bg], [data-dsw-translucent-surface]):not([data-ds-dark-the
   backdrop-filter: var(--dsw-appearance-glass-filter, none);
   -webkit-backdrop-filter: var(--dsw-appearance-glass-filter, none);
 }
-:is(#root, body) :is([class*="_sidebarCol"], [class*="sidebarCol" i]) > :not([data-slot]),
-:is(#root, body) :is([class*="_sidebarCol"], [class*="sidebarCol" i]) > [data-slot] > * {
+:is(#root, body) ${HOST_SELECTORS.sidebarCol} > :not(${HOST_SELECTORS.slotOutlet}),
+:is(#root, body) ${HOST_SELECTORS.sidebarCol} > ${HOST_SELECTORS.slotOutlet} > * {
   position: relative;
   background: transparent !important;
 }
-:is(#root, body) :is([class*="_sidebarCol"], [class*="sidebarCol" i]) > :not([data-slot]) > *,
-:is(#root, body) :is([class*="_sidebarCol"], [class*="sidebarCol" i]) > [data-slot] > * > * {
+:is(#root, body) ${HOST_SELECTORS.sidebarCol} > :not(${HOST_SELECTORS.slotOutlet}) > *,
+:is(#root, body) ${HOST_SELECTORS.sidebarCol} > ${HOST_SELECTORS.slotOutlet} > * > * {
   position: relative;
 }
-:is(#root, body) :is([class*="_sidebarCol"], [class*="sidebarCol" i]) :is([class*="_sessionRow"], [class*="sessionRow" i], [class*="_panelRow"], [class*="panelRow" i], button):hover:not(:is([class*="_selected"], [class*="selected" i], [class*="_panelActive"], [class*="panelActive" i], [class*="_tabActive"], [class*="tabActive" i])) {
+:is(#root, body) ${HOST_SELECTORS.sidebarCol} ${HOST_SELECTORS.sidebarInteractiveItems} {
   --dsw-alias-interactive-bg-hover: var(--dsw-specific-sidebar-nav-item-hover);
 }
-:where(#root, body) :is([class*="_tabActive"], [class*="tabActive" i]):hover {
+${HOST_SELECTORS.zeroSpecificityRoot} ${HOST_SELECTORS.sidebarActiveTabs}:hover {
   --dsw-alias-interactive-bg-hover: var(--dsw-alias-interactive-bg-active);
 }
 /* Host session-list bottom fade (._fade) paints a linear-gradient to
    --dsw-specific-sidebar-fill on top of the sidebar; when sidebarAlpha < 1 that
    double-composites the translucent fill into a visible opaque-looking stripe
    above the account footer (DSH itself hides ._fade on macOS vibrancy). */
-body[data-dsw-translucent-sidebar] #root :is([class*="_sidebarCol"], [class*="sidebarCol" i]) :is([class$="_fade"], [class*="_fade "]) {
+body[data-dsw-translucent-sidebar] #root ${HOST_SELECTORS.sidebarCol} ${HOST_SELECTORS.sidebarFade} {
   display: none;
 }
 /* Component-level frosted glass (composer input card, attachment cards, user bubbles,
@@ -567,10 +504,10 @@ body[data-dsw-translucent-sidebar] #root :is([class*="_sidebarCol"], [class*="si
    positioned at "bottom: calc(100% + 4px)" outside the card's box. Applying backdrop-filter
    directly on the card makes it a CSS Backdrop Root and clips the slash menu's backdrop-filter
    to 0px. Frost the card via ::before instead so [data-composer-overlay] is never clipped. */
-:where(#root, body) :is([data-composer-card], [class*="_card"]:has([class*="_input"])) {
+${HOST_SELECTORS.zeroSpecificityRoot} ${HOST_SELECTORS.composerCard} {
   position: relative;
 }
-:where(#root, body) :is([data-composer-card], [class*="_card"]:has([class*="_input"]))::before {
+${HOST_SELECTORS.zeroSpecificityRoot} ${HOST_SELECTORS.composerCard}::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -580,36 +517,32 @@ body[data-dsw-translucent-sidebar] #root :is([class*="_sidebarCol"], [class*="si
   backdrop-filter: var(--dsw-appearance-glass-filter, none);
   -webkit-backdrop-filter: var(--dsw-appearance-glass-filter, none);
 }
-:where(#root, body) :is([data-composer-card], [class*="_card"]:has([class*="_input"])) > :not([data-composer-overlay]):not([data-slot]),
-:where(#root, body) :is([data-composer-card], [class*="_card"]:has([class*="_input"])) > [data-slot] > * {
+${HOST_SELECTORS.zeroSpecificityRoot} ${HOST_SELECTORS.composerCard} > :not(${HOST_SELECTORS.composerOverlay}):not(${HOST_SELECTORS.slotOutlet}),
+${HOST_SELECTORS.zeroSpecificityRoot} ${HOST_SELECTORS.composerCard} > ${HOST_SELECTORS.slotOutlet} > * {
   position: relative;
   z-index: 1;
 }
-:where(#root, body) :is([data-composer-card], [class*="_card"]:has([class*="_input"])) > [data-composer-overlay] {
+${HOST_SELECTORS.zeroSpecificityRoot} ${HOST_SELECTORS.composerCard} > ${HOST_SELECTORS.composerOverlay} {
   z-index: 2;
 }
 /* Translucent composer buttons: scope inputAlpha button fills & hovers strictly
    to the composer card so global --dsw-alias-button-info-fill (used as text
    color on QuestionComposer "推荐" badges & DirectoryBrowser selected icons) and
    global --dsw-alias-button-primary-fill (dialog submit buttons) remain opaque. */
-html:not([data-ds-dark-theme]):not([data-theme="dark"]) body[data-dsw-translucent-input]:not([data-ds-dark-theme]):not([data-theme="dark"]) :is([data-composer-card], [class*="_card"]:has([class*="_input"])) {
+${HOST_SELECTORS.lightModeRootGuard} body[data-dsw-translucent-input]:not([data-ds-dark-theme]):not([data-theme="dark"]) ${HOST_SELECTORS.composerCard} {
   --dsw-alias-button-primary-fill: var(--dsw-appearance-composer-primary-fill-light);
   --dsw-alias-button-primary-hover: var(--dsw-appearance-composer-primary-hover-light);
   --dsw-alias-button-info-fill: var(--dsw-appearance-composer-info-fill-light);
   --dsw-alias-button-info-hover: var(--dsw-appearance-composer-info-hover-light);
 }
-:is(html[data-ds-dark-theme], html[data-theme="dark"]) body[data-dsw-translucent-input] :is([data-composer-card], [class*="_card"]:has([class*="_input"])),
-:is(body[data-ds-dark-theme], body[data-theme="dark"])[data-dsw-translucent-input] :is([data-composer-card], [class*="_card"]:has([class*="_input"])) {
+${HOST_SELECTORS.darkModeHtmlRoot} body[data-dsw-translucent-input] ${HOST_SELECTORS.composerCard},
+${HOST_SELECTORS.darkModeBodyRoot}[data-dsw-translucent-input] ${HOST_SELECTORS.composerCard} {
   --dsw-alias-button-primary-fill: var(--dsw-appearance-composer-primary-fill-dark);
   --dsw-alias-button-primary-hover: var(--dsw-appearance-composer-primary-hover-dark);
   --dsw-alias-button-info-fill: var(--dsw-appearance-composer-info-fill-dark);
   --dsw-alias-button-info-hover: var(--dsw-appearance-composer-info-hover-dark);
 }
-:where(#root, body) :is(
-  [class*="_fileCard"],
-  [class*="_bubble"]:not([data-side]):not([data-portal]),
-  [data-code-block]
-) {
+${HOST_SELECTORS.zeroSpecificityRoot} ${HOST_SELECTORS.glassSurfaces} {
   backdrop-filter: var(--dsw-appearance-glass-filter, none);
   -webkit-backdrop-filter: var(--dsw-appearance-glass-filter, none);
 }
@@ -629,6 +562,36 @@ export class AppearanceApplier {
   private imageUrl: string | undefined
   private removeOverrides: (() => void) | undefined
   private videoFailed = false
+  private lastSettings: AppearanceSettings = DEFAULT_SETTINGS
+  private disposed = false
+  private reducedMotion = false
+  private reducedTransparency = false
+  private readonly reducedMotionQuery: MediaQueryList | undefined
+  private readonly reducedTransparencyQuery: MediaQueryList | undefined
+
+  private readonly onVisibilityChange = (): void => {
+    if (!this.disposed && this.lastSettings.enabled) {
+      this.syncVideoPlayback()
+    }
+  }
+
+  private readonly onReducedMotionChange = (event: MediaQueryListEvent): void => {
+    this.reducedMotion = typeof event?.matches === 'boolean'
+      ? event.matches
+      : Boolean(this.reducedMotionQuery?.matches)
+    if (!this.disposed && this.lastSettings.enabled && this.lastSettings.lowPowerMode === 'auto') {
+      this.apply(this.lastSettings)
+    }
+  }
+
+  private readonly onReducedTransparencyChange = (event: MediaQueryListEvent): void => {
+    this.reducedTransparency = typeof event?.matches === 'boolean'
+      ? event.matches
+      : Boolean(this.reducedTransparencyQuery?.matches)
+    if (!this.disposed && this.lastSettings.enabled && this.lastSettings.lowPowerMode === 'auto') {
+      this.apply(this.lastSettings)
+    }
+  }
 
   /**
    * Notified when the background video stops being playable (unsupported
@@ -649,6 +612,28 @@ export class AppearanceApplier {
     this.layer = document.createElement('div')
     this.layer.id = BG_LAYER_ID
     document.body.prepend(this.layer)
+
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      this.reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+      this.reducedTransparencyQuery = window.matchMedia('(prefers-reduced-transparency: reduce)')
+      this.reducedMotion = Boolean(this.reducedMotionQuery?.matches)
+      this.reducedTransparency = Boolean(this.reducedTransparencyQuery?.matches)
+      this.reducedMotionQuery?.addEventListener?.('change', this.onReducedMotionChange)
+      this.reducedTransparencyQuery?.addEventListener?.('change', this.onReducedTransparencyChange)
+    }
+    document.addEventListener('visibilitychange', this.onVisibilityChange)
+  }
+
+  /** Whether low-power blur/video throttling is currently active. */
+  private isLowPowerActive(settings: AppearanceSettings): boolean {
+    if (settings.lowPowerMode === 'on') return true
+    if (settings.lowPowerMode === 'off') return false
+    return this.reducedMotion || this.reducedTransparency
+  }
+
+  /** Whether the background video should be paused for power saving. */
+  private shouldPauseVideo(settings: AppearanceSettings): boolean {
+    return Boolean(document.hidden) || this.isLowPowerActive(settings)
   }
 
   /**
@@ -658,7 +643,15 @@ export class AppearanceApplier {
    * @param settings - current appearance settings or undefined while loading.
    */
   apply(settings: AppearanceSettings | undefined): void {
+    if (this.disposed) return
     const value = settings ?? DEFAULT_SETTINGS
+    this.lastSettings = value
+    if (!value.enabled) {
+      this.retract()
+      return
+    }
+    if (!this.style.isConnected) document.head.append(this.style)
+    if (!this.layer.isConnected) document.body.prepend(this.layer)
     const oldRemove = this.removeOverrides
     const tokens = buildTokenOverrides(value)
     this.removeOverrides = Object.keys(tokens).length > 0
@@ -713,17 +706,21 @@ export class AppearanceApplier {
     // 背景模糊 exclusively drives the wallpaper/video layer (#dsw-appearance-bg).
     // 毛玻璃 (glassBlur) is strictly decoupled so it frosts only UI components
     // (sidebar, input box, settings/modals, menus, bubbles) without blurring the
-    // exposed background canvas.
+    // exposed background canvas. Low-power mode zeros both blurs while keeping
+    // theme colors, opacity, scrim, and translucency alphas intact.
+    const lowPower = this.isLowPowerActive(value)
+    const effectiveBackgroundBlur = lowPower ? 0 : value.backgroundBlur
+    const effectiveGlassBlur = lowPower ? 0 : value.glassBlur
     body.style.setProperty(
       '--dsw-appearance-blur',
-      `${value.backgroundBlur}px`,
+      `${effectiveBackgroundBlur}px`,
     )
-    const glassFilter = value.glassBlur > 0 ? `blur(${value.glassBlur}px) saturate(150%)` : 'none'
+    const glassFilter = effectiveGlassBlur > 0 ? `blur(${effectiveGlassBlur}px) saturate(150%)` : 'none'
     body.style.setProperty('--dsw-appearance-glass-filter', glassFilter)
     // Drive the modal backdrop mask (.VOzbGW_mask) with glassBlur while modals
     // are open; closing the modal unmounts the mask and leaves the background
     // layer strictly controlled by backgroundBlur.
-    body.style.setProperty('--dsw-mask-blur', `blur(${value.glassBlur}px)`)
+    body.style.setProperty('--dsw-mask-blur', `blur(${effectiveGlassBlur}px)`)
     body.style.setProperty('--dsw-menu-backdrop-filter', glassFilter)
     body.style.setProperty('--dsw-appearance-scrim', String(value.scrim))
 
@@ -832,6 +829,7 @@ export class AppearanceApplier {
     // A background video (IndexedDB record key) replaces the image layer;
     // loading is async and only re-runs when the key changes.
     void this.syncVideo(value.backgroundVideo)
+    this.syncVideoPlayback()
   }
 
   /**
@@ -924,8 +922,8 @@ export class AppearanceApplier {
       return
     }
     const blob = await getImage(token)
-    if (this.imageToken !== token) {
-      // Superseded by a newer apply; the newer syncImage owns the variable.
+    if (this.imageToken !== token || this.disposed || !this.lastSettings.enabled) {
+      // Superseded by a newer apply, retracted, or disposed; the newer syncImage owns the variable.
       return
     }
     if (blob === undefined) {
@@ -964,20 +962,24 @@ export class AppearanceApplier {
     this.videoKey = key
     this.teardownVideo()
     const record = await getVideo(key)
-    if (record === undefined || this.videoKey !== key) {
-      // Deleted while loading, or superseded by a newer apply.
+    if (record === undefined || this.videoKey !== key || this.disposed || !this.lastSettings.enabled) {
+      // Deleted while loading, or superseded by a newer apply/retract/dispose.
       this.videoKey = ''
       this.layer.removeAttribute('data-video')
       this.reportVideoError(false)
       return
     }
     const video = this.ensureVideo()
+    const paused = this.shouldPauseVideo(this.lastSettings)
+    video.preload = 'auto'
+    video.autoplay = !paused
     this.videoUrl = URL.createObjectURL(record)
     video.src = this.videoUrl
     // Unsupported codec (e.g. HEVC in an mp4): drop the video layer so the
     // wallpaper fallback (if any) shows instead of a black frame, and tell the
     // row — otherwise the failure is indistinguishable from "no background".
     video.onerror = (): void => {
+      if (this.videoEl !== video) return
       this.videoKey = ''
       this.layer.removeAttribute('data-video')
       this.teardownVideo()
@@ -985,13 +987,33 @@ export class AppearanceApplier {
     }
     // Decoding started: the codec is supported after all (a swapped-in video
     // may recover from a previous failure).
-    video.onloadeddata = (): void => { this.reportVideoError(false) }
+    video.onloadeddata = (): void => {
+      if (this.videoEl !== video) return
+      this.reportVideoError(false)
+      this.syncVideoPlayback()
+    }
     this.layer.setAttribute('data-video', '')
-    video.play().catch(() => {
-      // Autoplay policy or unsupported codec: keep the layer fallback silent.
-      // `onerror` owns the unsupported-codec report; a play() rejection on its
-      // own is not a decode failure and must not claim one.
-    })
+    if (!paused) {
+      video.play().catch(() => {
+        // Autoplay policy or unsupported codec: keep the layer fallback silent.
+        // `onerror` owns the unsupported-codec report; a play() rejection on its
+        // own is not a decode failure and must not claim one.
+      })
+    }
+  }
+
+  /** Pause or resume the active background video according to visibility and low-power state. */
+  private syncVideoPlayback(): void {
+    if (!this.videoEl) return
+    if (this.shouldPauseVideo(this.lastSettings)) {
+      this.videoEl.autoplay = false
+      if (typeof this.videoEl.pause === 'function') {
+        this.videoEl.pause()
+      }
+    } else {
+      this.videoEl.autoplay = true
+      this.videoEl.play().catch(() => {})
+    }
   }
 
   /**
@@ -1021,23 +1043,29 @@ export class AppearanceApplier {
 
   /** Remove the video element and revoke its object URL. */
   private teardownVideo(): void {
-    this.videoEl?.remove()
-    this.videoEl = undefined
+    if (this.videoEl) {
+      this.videoEl.onerror = null
+      this.videoEl.onloadeddata = null
+      this.videoEl.remove()
+      this.videoEl = undefined
+    }
     if (this.videoUrl !== undefined) {
       URL.revokeObjectURL(this.videoUrl)
       this.videoUrl = undefined
     }
   }
 
-  /** Retract the override layer, the stylesheet, the layer element, and body variables. */
-  dispose(): void {
+  /** Retract every DOM node, token override, CSS variable, and attribute owned by this applier. */
+  private retract(): void {
     this.removeOverrides?.()
     this.removeOverrides = undefined
     // Drop the keys BEFORE tearing down: a getVideo()/getImage() still in
-    // flight resolves after dispose, and the key comparison is what stops it
+    // flight resolves after retract/dispose, and the key comparison is what stops it
     // from recreating media on the removed layer.
     this.videoKey = ''
     this.teardownVideo()
+    this.layer.removeAttribute('data-video')
+    this.reportVideoError(false)
     this.imageToken = ''
     this.teardownImage()
     this.style.remove()
@@ -1054,9 +1082,18 @@ export class AppearanceApplier {
     body.removeAttribute('data-dsw-translucent-sidebar')
     body.removeAttribute('data-dsw-sliding')
     // Compositor anchor cleanup: remove the html attribute so the host's natural
-    // background resumes after the plugin is unloaded.
+    // background resumes after the plugin is disabled or unloaded.
     document.documentElement.removeAttribute('data-dsw-has-bg')
     document.documentElement.removeAttribute('data-dsw-translucent-surface')
     document.documentElement.removeAttribute('data-dsw-translucent-modal')
+  }
+
+  /** Retract the override layer, the stylesheet, the layer element, listeners, and body variables. */
+  dispose(): void {
+    this.disposed = true
+    document.removeEventListener('visibilitychange', this.onVisibilityChange)
+    this.reducedMotionQuery?.removeEventListener?.('change', this.onReducedMotionChange)
+    this.reducedTransparencyQuery?.removeEventListener?.('change', this.onReducedTransparencyChange)
+    this.retract()
   }
 }
