@@ -643,4 +643,104 @@ describe('apply write path (localStorage)', () => {
     expect(store.getSnapshot().settings.panel).toBe('')
     expect(storedSettings()?.panel).toBe('')
   })
+
+  it('defers deleting superseded media until localStorage persistence succeeds', () => {
+    const delImage = vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
+    const delVideo = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+
+    // 1. setImage replacing video + old image under quota error must keep old blobs until next persist succeeds
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: 'img-1', backgroundVideo: 'vid-1' }),
+    )
+    const { face } = mount()
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+
+    face.setImage({ url: 'img-2', imageDark: true })
+    expect(delImage).not.toHaveBeenCalled()
+    expect(delVideo).not.toHaveBeenCalled()
+
+    setItemSpy.mockRestore()
+    face.set('glassBlur', 6)
+    expect(delImage).toHaveBeenCalledWith('img-1')
+    expect(delVideo).toHaveBeenCalledWith('vid-1')
+    delImage.mockClear()
+    delVideo.mockClear()
+
+    // 2. setVideo replacing image + old video under quota error
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: 'img-3', backgroundVideo: 'vid-2' }),
+    )
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    face.setVideo('vid-3')
+    expect(delImage).not.toHaveBeenCalled()
+    expect(delVideo).not.toHaveBeenCalled()
+
+    vi.restoreAllMocks()
+    vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
+    const delVideo2 = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+    const delImage2 = vi.mocked(imageStore.deleteImage)
+    face.set('glassBlur', 8)
+    expect(delImage2).toHaveBeenCalledWith('img-3')
+    expect(delVideo2).toHaveBeenCalledWith('vid-2')
+    delImage2.mockClear()
+    delVideo2.mockClear()
+
+    // 3. applyPatch and resetAll under quota error defer deletes until next commit succeeds
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: 'img-4', backgroundVideo: 'vid-4' }),
+    )
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+    const quotaSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    face.applyPatch!({ backgroundImage: 'img-5', backgroundVideo: '' })
+    expect(delImage2).not.toHaveBeenCalled()
+    expect(delVideo2).not.toHaveBeenCalled()
+
+    face.resetAll()
+    expect(delImage2).not.toHaveBeenCalled()
+    expect(delVideo2).not.toHaveBeenCalled()
+
+    quotaSpy.mockRestore()
+    face.set('surfaceAlpha', 0.9)
+    expect(delImage2).toHaveBeenCalledWith('img-4')
+    expect(delImage2).toHaveBeenCalledWith('img-5')
+    expect(delVideo2).toHaveBeenCalledWith('vid-4')
+  })
+
+  it('retains a queued media key if restored by another tab before persistence succeeds', () => {
+    const delImage = vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
+    const delVideo = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: 'img-keep', backgroundVideo: '' }),
+    )
+    const { face } = mount()
+    const quotaSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    face.setImage({ url: 'img-temp', imageDark: false })
+    expect(delImage).not.toHaveBeenCalled()
+
+    // Another tab writes storage restoring img-keep (and dropping img-temp)
+    quotaSpy.mockRestore()
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: 'img-keep', backgroundVideo: '' }),
+    )
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+
+    face.set('glassBlur', 4)
+    expect(delImage).not.toHaveBeenCalledWith('img-keep')
+    expect(delVideo).not.toHaveBeenCalled()
+  })
 })

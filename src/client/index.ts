@@ -172,6 +172,41 @@ export function apply(ctx: ClientContext): void {
     scheduleApply()
   }
 
+  const pendingDeleteImages = new Set<string>()
+  const pendingDeleteVideos = new Set<string>()
+
+  const queueImageDelete = (key: string): void => {
+    if (key !== '' && !key.startsWith('data:')) {
+      pendingDeleteImages.add(key)
+    }
+  }
+
+  const queueVideoDelete = (key: string): void => {
+    if (key !== '') {
+      pendingDeleteVideos.add(key)
+    }
+  }
+
+  const retainActiveMedia = (): void => {
+    pendingDeleteImages.delete(current.backgroundImage)
+    pendingDeleteVideos.delete(current.backgroundVideo)
+  }
+
+  const flushPendingMediaDeletes = (): void => {
+    for (const key of pendingDeleteImages) {
+      pendingDeleteImages.delete(key)
+      if (key !== current.backgroundImage) {
+        void deleteImage(key)
+      }
+    }
+    for (const key of pendingDeleteVideos) {
+      pendingDeleteVideos.delete(key)
+      if (key !== current.backgroundVideo) {
+        void deleteVideo(key)
+      }
+    }
+  }
+
   /**
    * Reconcile `current` against external localStorage writes (e.g. another tab
    * persisting before its StorageEvent arrives here), while leaving in-memory
@@ -182,16 +217,22 @@ export function apply(ctx: ClientContext): void {
     if (latestRaw === undefined || latestRaw === lastPersistedRaw) return
     current = latestRaw === null ? defaultClone() : parseStoredSettings(latestRaw, current)
     lastPersistedRaw = latestRaw
+    retainActiveMedia()
   }
 
   const commit = (): void => {
+    let persisted = false
     try {
       const serialized = JSON.stringify(current)
       localStorage.setItem(STORAGE_KEY, serialized)
       lastPersistedRaw = serialized
+      persisted = true
     } catch (_storageQuota) {
       // Quota exceeded (e.g. an oversized image): keep the in-memory state so
       // this session still works; the change just does not survive a reload.
+    }
+    if (persisted) {
+      flushPendingMediaDeletes()
     }
     publish()
   }
@@ -246,6 +287,7 @@ export function apply(ctx: ClientContext): void {
       if (latestRaw === undefined) return
       lastPersistedRaw = latestRaw
       current = latestRaw === null ? defaultClone() : parseStoredSettings(latestRaw, current)
+      retainActiveMedia()
       publish()
     }
     window.addEventListener('storage', onStorage)
@@ -330,11 +372,11 @@ export function apply(ctx: ClientContext): void {
         next.imageDark = false
       }
     }
-    if (prevImage !== '' && !prevImage.startsWith('data:') && prevImage !== next.backgroundImage) {
-      void deleteImage(prevImage)
+    if (prevImage !== '' && prevImage !== next.backgroundImage) {
+      queueImageDelete(prevImage)
     }
     if (prevVideo !== '' && prevVideo !== next.backgroundVideo) {
-      void deleteVideo(prevVideo)
+      queueVideoDelete(prevVideo)
     }
     current = next
     commit()
@@ -363,18 +405,18 @@ export function apply(ctx: ClientContext): void {
   const setImage = (image: { url: string; imageDark: boolean } | null): void => {
     syncLatestStoredBase()
     const patch = { ...current }
-    // A replacement supersedes the previous record; drop it so repeated swaps
-    // cannot accumulate orphaned blobs (inline legacy data URLs need no
-    // cleanup — they never entered IndexedDB).
+    // A replacement supersedes the previous record; queue cleanup until settings
+    // persist so storage quota failures cannot leave dangling keys (inline
+    // legacy data URLs need no cleanup — they never entered IndexedDB).
     const old = patch.backgroundImage
-    if (old !== '' && !old.startsWith('data:') && old !== (image?.url ?? '')) {
-      void deleteImage(old)
+    if (old !== '' && old !== (image?.url ?? '')) {
+      queueImageDelete(old)
     }
     patch.backgroundImage = image?.url ?? ''
     patch.imageDark = image?.imageDark ?? false
     // Image and video backgrounds are mutually exclusive.
     if (image !== null) {
-      if (patch.backgroundVideo !== '') void deleteVideo(patch.backgroundVideo)
+      if (patch.backgroundVideo !== '') queueVideoDelete(patch.backgroundVideo)
       patch.backgroundVideo = ''
     }
     current = patch
@@ -383,18 +425,18 @@ export function apply(ctx: ClientContext): void {
   }
   const setVideo = (key: string | null): void => {
     syncLatestStoredBase()
-    // A replacement supersedes the previous record; drop it now so repeated
-    // swaps cannot accumulate orphaned blobs in IndexedDB.
+    // A replacement supersedes the previous record; queue cleanup until
+    // settings persist so storage quota failures never orphan saved settings.
     if (key !== null && key !== current.backgroundVideo && current.backgroundVideo !== '') {
-      void deleteVideo(current.backgroundVideo)
+      queueVideoDelete(current.backgroundVideo)
     }
     const patch = { ...current }
     patch.backgroundVideo = key ?? ''
     // Image and video backgrounds are mutually exclusive. Dropping the image
-    // also drops its IndexedDB record (legacy inline data URLs need none).
+    // also queues its IndexedDB record cleanup (inline data URLs need none).
     if (key !== null) {
       const oldImage = patch.backgroundImage
-      if (oldImage !== '' && !oldImage.startsWith('data:')) void deleteImage(oldImage)
+      if (oldImage !== '') queueImageDelete(oldImage)
       patch.backgroundImage = ''
       patch.imageDark = false
     }
@@ -465,14 +507,8 @@ export function apply(ctx: ClientContext): void {
   }
   const resetAll = (): void => {
     syncLatestStoredBase()
-    const oldImage = current.backgroundImage
-    if (oldImage !== '' && !oldImage.startsWith('data:')) {
-      void deleteImage(oldImage)
-    }
-    const oldVideo = current.backgroundVideo
-    if (oldVideo !== '') {
-      void deleteVideo(oldVideo)
-    }
+    queueImageDelete(current.backgroundImage)
+    queueVideoDelete(current.backgroundVideo)
     current = {
       ...defaultClone(),
       preset: 'default',
