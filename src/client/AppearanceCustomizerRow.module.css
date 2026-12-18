@@ -449,7 +449,7 @@
 
 .sliderValue {
   flex: none;
-  width: 44px;
+  width: 46px;
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-secondary);
@@ -472,6 +472,12 @@
   font-size: 12px;
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
+}
+
+.error {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-state-danger-primary, #dc2626);
 }
 
 .footer {
@@ -586,5 +592,206 @@
   background: var(--dsw-alias-brand-primary);
   color: var(--dsw-appearance-brand-on-ink, var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1)));
   font-weight: 600;
+}
+
+.controlRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.controlLabel {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.focalGrid {
+  display: grid;
+  grid-template-columns: repeat(3, 24px);
+  grid-template-rows: repeat(3, 24px);
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-module-platform);
+}
+
+.focalCell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+
+.focalCell:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+}
+
+.focalCell:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.focalCell:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.focalCell:hover:not(.focalCellActive):not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.focalCellActive {
+  background: var(--dsw-alias-bg-layer-1);
+  border-color: var(--dsw-static-neutral-bluish-400);
+}
+
+.focalDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--dsw-alias-label-tertiary);
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.focalCellActive .focalDot {
+  background: var(--dsw-alias-brand-primary);
+  transform: scale(1.15);
+}
+
+.savedPresetsBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+
+.presetSaveRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.presetInput {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-specific-input-major);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+  transition: border-color 0.15s ease;
+}
+
+.presetInput::placeholder {
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.presetInput:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -1px;
+}
+
+.presetInput:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.presetInput:hover:not(:disabled) {
+  border-color: var(--dsw-alias-border-l3);
+}
+
+.savedPresetList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.savedPresetItem {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 999px;
+  background: transparent;
+  overflow: hidden;
+}
+
+.savedPresetApply {
+  padding: 4px 10px 4px 12px;
+  border: none;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.savedPresetApply:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+.savedPresetApply:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.savedPresetApply:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.savedPresetApply:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.savedPresetDelete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 28px;
+  padding: 0 6px 0 4px;
+  border: none;
+  border-left: 1px solid var(--dsw-alias-border-l2);
+  background: transparent;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.savedPresetDelete:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+.savedPresetDelete:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.savedPresetDelete:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.savedPresetDelete:active:not(:disabled) {
+  transform: scale(0.95);
 }
 

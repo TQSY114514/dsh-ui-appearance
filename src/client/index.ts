@@ -26,7 +26,7 @@ import { createAppearanceRowStore } from './settings-store.ts'
 import { en, zh, type AppearanceKey } from './locales.ts'
 import {
   APPEARANCE_ROLES, DEFAULT_SETTINGS, DEFAULT_LIGHT_THEME, DEFAULT_DARK_THEME, sanitizeSettings,
-  type AppearanceRole, type AppearanceSettings, type ModeThemeSettings, type ThemeMode,
+  type AppearanceRole, type AppearanceSettings, type AppearanceSettingsPatch, type ModeThemeSettings, type ThemeMode,
 } from '../appearance-settings.ts'
 import { APPEARANCE_PRESETS, LIGHT_PRESETS, DARK_PRESETS } from './tokens.ts'
 import { AppearanceApplier } from './applier.ts'
@@ -36,7 +36,7 @@ import { deleteVideo } from './video-store.ts'
 export type { AppearanceCustomizerComponentProps, AppearanceCustomizerInjected } from './AppearanceCustomizerRow.tsx'
 export type { AppearanceRowState } from './settings-store.ts'
 export type { AppearanceKey } from './locales.ts'
-export type { AppearanceSettings } from '../appearance-settings.ts'
+export type { AppearanceSettings, AppearanceSettingsPatch } from '../appearance-settings.ts'
 
 /** Namespace owning this feature's settings-row copy. */
 export const SETTINGS_NS = 'settings.appearance'
@@ -317,11 +317,17 @@ export function apply(ctx: ClientContext): void {
     }
     current = patch
     commit()
-    if (field === 'enabled' || field === 'lowPowerMode') {
+    if (
+      field === 'enabled'
+      || field === 'lowPowerMode'
+      || field === 'backgroundFit'
+      || field === 'backgroundPositionX'
+      || field === 'backgroundPositionY'
+    ) {
       flushApply()
     }
   }
-  const applyPatch = (partial: Partial<AppearanceSettings>): void => {
+  const applyPatch = (partial: AppearanceSettingsPatch): void => {
     if (partial === null || typeof partial !== 'object') return
     syncLatestStoredBase()
     const prevImage = current.backgroundImage
@@ -359,6 +365,22 @@ export function apply(ctx: ClientContext): void {
       merged.sidebarAlpha = definedPartial.sidebarOpaque ? 1 : surfaceAlpha
     }
     const next = sanitizeSettings(merged, current)
+    const incomingLight = definedPartial.light !== null && typeof definedPartial.light === 'object' && !Array.isArray(definedPartial.light)
+      ? (definedPartial.light as Record<string, unknown>)
+      : undefined
+    const incomingDark = definedPartial.dark !== null && typeof definedPartial.dark === 'object' && !Array.isArray(definedPartial.dark)
+      ? (definedPartial.dark as Record<string, unknown>)
+      : undefined
+    for (const role of APPEARANCE_ROLES) {
+      if (
+        !(role in definedPartial)
+        && (incomingLight?.[role] === '' || incomingDark?.[role] === '')
+        && next.light[role] === ''
+        && next.dark[role] === ''
+      ) {
+        next[role] = ''
+      }
+    }
     if ('backgroundVideo' in definedPartial && next.backgroundVideo !== '') {
       next.backgroundImage = ''
       next.imageDark = false

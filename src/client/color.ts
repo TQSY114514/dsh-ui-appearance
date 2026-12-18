@@ -1,6 +1,7 @@
 /**
- * Pure hex color helpers for the appearance customizer: parsing, formatting,
- * mixing against a mode base, and translucent rgba output. No DOM access.
+ * Pure hex & OKLCH color helpers for the appearance customizer: parsing,
+ * formatting, mixing against a mode base, translucent rgba output, and
+ * Björn Ottosson OKLab/OKLCH perceptual conversions. No DOM access.
  */
 
 /** An rgb triple with 0..255 channels. */
@@ -11,6 +12,16 @@ export interface Rgb {
   g: number
   /** Blue channel, 0..255. */
   b: number
+}
+
+/** Perceptual OKLCH color coordinates. */
+export interface Oklch {
+  /** Perceptual lightness, 0..1. */
+  l: number
+  /** Chroma (colorfulness), >= 0. */
+  c: number
+  /** Hue angle in degrees, 0..360. */
+  h: number
 }
 
 const HEX_RE = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i
@@ -112,8 +123,7 @@ export function relativeLuminance(value: string): number {
   const r = parseInt(hex.slice(1, 3), 16) / 255
   const g = parseInt(hex.slice(3, 5), 16) / 255
   const b = parseInt(hex.slice(5, 7), 16) / 255
-  const linear = (c: number): number => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
-  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+  return 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b)
 }
 
 /**
@@ -138,4 +148,120 @@ export function contrastRatio(colorA: string, colorB: string): number {
   const hi = Math.max(lumA, lumB)
   const lo = Math.min(lumA, lumB)
   return (hi + 0.05) / (lo + 0.05)
+}
+
+function clamp01(value: number): number {
+  return Math.min(1, Math.max(0, value))
+}
+
+function srgbToLinear(channel: number): number {
+  return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+}
+
+function linearToSrgb(channel: number): number {
+  const c = clamp01(channel)
+  return c <= 0.0031308 ? 12.92 * c : 1.055 * (c ** (1 / 2.4)) - 0.055
+}
+
+function oklchToLinearRgb(l: number, c: number, cosH: number, sinH: number): [number, number, number] {
+  const a = c * cosH
+  const b = c * sinH
+
+  const l_ = l + 0.3963377774 * a + 0.2158037573 * b
+  const m_ = l - 0.1055613458 * a - 0.0638541728 * b
+  const s_ = l - 0.0894841775 * a - 1.2914855480 * b
+
+  const lmsL = l_ * l_ * l_
+  const lmsM = m_ * m_ * m_
+  const lmsS = s_ * s_ * s_
+
+  const lr = +4.0767416621 * lmsL - 3.3077115913 * lmsM + 0.2309699292 * lmsS
+  const lg = -1.2684380046 * lmsL + 2.6097574011 * lmsM - 0.3413193965 * lmsS
+  const lb = -0.0041960863 * lmsL - 0.7034186147 * lmsM + 1.7076147010 * lmsS
+
+  return [lr, lg, lb]
+}
+
+function isLinearRgbInGamut(lr: number, lg: number, lb: number): boolean {
+  return lr >= 0 && lr <= 1 && lg >= 0 && lg <= 1 && lb >= 0 && lb <= 1
+}
+
+/**
+ * Convert 0..255 sRGB channels to OKLCH via Björn Ottosson's OKLab transform.
+ * @param r - red channel (0..255).
+ * @param g - green channel (0..255).
+ * @param b - blue channel (0..255).
+ * @returns perceptual `{ l, c, h }` coordinates.
+ */
+export function rgbToOklch(r: number, g: number, b: number): Oklch {
+  const lr = srgbToLinear(Number.isFinite(r) ? clamp01(r / 255) : 0)
+  const lg = srgbToLinear(Number.isFinite(g) ? clamp01(g / 255) : 0)
+  const lb = srgbToLinear(Number.isFinite(b) ? clamp01(b / 255) : 0)
+
+  const l = 0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb
+  const m = 0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb
+  const s = 0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb
+
+  const l_ = Math.cbrt(l)
+  const m_ = Math.cbrt(m)
+  const s_ = Math.cbrt(s)
+
+  const L = 0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_
+  const okA = 1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_
+  const okB = 0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_
+
+  const c = Math.hypot(okA, okB)
+  const h = c < 1e-7 ? 0 : (((Math.atan2(okB, okA) * 180) / Math.PI) % 360 + 360) % 360
+
+  return { l: clamp01(L), c, h }
+}
+
+/**
+ * Convert a `#rgb`, `#rrggbb`, or `rgb(...)` color string to OKLCH.
+ * @param hex - input color string parsed by `parseHex`.
+ * @returns perceptual `{ l, c, h }` coordinates.
+ */
+export function hexToOklch(hex: string): Oklch {
+  const { r, g, b } = parseHex(hex)
+  return rgbToOklch(r, g, b)
+}
+
+/**
+ * Convert OKLCH coordinates to a `#rrggbb` hex string, clamping out-of-gamut
+ * chroma at constant lightness and hue via binary search in `[0, c]`.
+ * @param l - perceptual lightness (clamped to `0..1`).
+ * @param c - chroma (`>= 0`).
+ * @param h - hue angle in degrees.
+ * @returns canonical lowercase `#rrggbb` string.
+ */
+export function oklchToHex(l: number, c: number, h: number): string {
+  const clampedL = Number.isFinite(l) ? clamp01(l) : 0
+  const clampedC = Number.isFinite(c) ? Math.max(0, c) : 0
+  const normH = Number.isFinite(h) ? ((h % 360) + 360) % 360 : 0
+  const rad = (normH * Math.PI) / 180
+  const cosH = Math.cos(rad)
+  const sinH = Math.sin(rad)
+
+  let [lr, lg, lb] = oklchToLinearRgb(clampedL, clampedC, cosH, sinH)
+  if (!isLinearRgbInGamut(lr, lg, lb) && clampedC > 0) {
+    let lo = 0
+    let hi = clampedC
+    for (let i = 0; i < 20; i += 1) {
+      const mid = (lo + hi) / 2
+      const [tr, tg, tb] = oklchToLinearRgb(clampedL, mid, cosH, sinH)
+      if (isLinearRgbInGamut(tr, tg, tb)) {
+        lo = mid
+      } else {
+        hi = mid
+      }
+    }
+    ;[lr, lg, lb] = oklchToLinearRgb(clampedL, lo, cosH, sinH)
+  }
+
+  const toChannel = (linear: number): number => Math.min(255, Math.max(0, Math.round(linearToSrgb(linear) * 255)))
+  return formatHex({
+    r: toChannel(lr),
+    g: toChannel(lg),
+    b: toChannel(lb),
+  })
 }

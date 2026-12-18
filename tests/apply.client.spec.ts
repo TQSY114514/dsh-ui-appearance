@@ -4,6 +4,7 @@ import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type AppearanceSettings } from '../src/appearance-settings.ts'
 import { BG_LAYER_ID, STYLE_ID } from '../src/client/applier.ts'
+import { buildSnapshotObject } from '../src/client/color-scheme.ts'
 import { apply, SETTINGS_NS, STORAGE_KEY } from '../src/client/index.ts'
 import * as imageStore from '../src/client/image-store.ts'
 import { createAppearanceRowStore } from '../src/client/settings-store.ts'
@@ -543,6 +544,82 @@ describe('apply write path (localStorage)', () => {
     expect(removeOverrideRestored).not.toHaveBeenCalled()
     expect(document.getElementById(STYLE_ID)).not.toBeNull()
     expect(document.getElementById(BG_LAYER_ID)).not.toBeNull()
+
+    raf.mockClear()
+    cancelRaf.mockClear()
+    face.set('backgroundFit', 'contain')
+    expect(store.getSnapshot().settings.backgroundFit).toBe('contain')
+    expect(cancelRaf).toHaveBeenCalledWith(42)
+
+    raf.mockClear()
+    cancelRaf.mockClear()
+    face.set('backgroundPositionX', 0)
+    expect(store.getSnapshot().settings.backgroundPositionX).toBe(0)
+    expect(cancelRaf).toHaveBeenCalledWith(42)
+
+    raf.mockClear()
+    cancelRaf.mockClear()
+    face.set('backgroundPositionY', 100)
+    expect(store.getSnapshot().settings.backgroundPositionY).toBe(100)
+    expect(cancelRaf).toHaveBeenCalledWith(42)
+  })
+
+  it('applyPatch updates light, dark, and visual fields atomically in one write without clobbering media or enabled', () => {
+    const { store, face, overrideTokens } = mount()
+    face.setImage({ url: 'img-key-keep', imageDark: true })
+    face.setModeRole!('light', 'border', '#cccccc')
+    face.setModeRole!('dark', 'border', '#333333')
+    overrideTokens.mockClear()
+
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+    face.applyPatch!({
+      light: { ...store.getSnapshot().settings.light, accent: '#123456', preset: 'custom' },
+      dark: { ...store.getSnapshot().settings.dark, accent: '#abcdef', preset: 'custom' },
+      surfaceAlpha: 0.72,
+      sidebarAlpha: 0.78,
+      scrim: -0.35,
+      backgroundFit: 'contain',
+      backgroundPositionX: 0,
+      backgroundPositionY: 100,
+      preset: 'custom',
+    })
+
+    expect(setItem).toHaveBeenCalledTimes(1)
+    expect(overrideTokens).toHaveBeenCalledTimes(1)
+    const snap = store.getSnapshot().settings
+    expect(snap.light.accent).toBe('#123456')
+    expect(snap.light.border).toBe('#cccccc')
+    expect(snap.dark.accent).toBe('#abcdef')
+    expect(snap.dark.border).toBe('#333333')
+    expect(snap.surfaceAlpha).toBe(0.72)
+    expect(snap.sidebarAlpha).toBe(0.78)
+    expect(snap.sidebarOpaque).toBe(false)
+    expect(snap.scrim).toBe(-0.35)
+    expect(snap.backgroundFit).toBe('contain')
+    expect(snap.backgroundPositionX).toBe(0)
+    expect(snap.backgroundPositionY).toBe(100)
+    // Preserved untouched media and enabled state
+    expect(snap.backgroundImage).toBe('img-key-keep')
+    expect(snap.imageDark).toBe(true)
+    expect(snap.backgroundVideo).toBe('')
+    expect(snap.enabled).toBe(true)
+
+    // Also preserves backgroundVideo & enabled=false even when patched with undefined light/dark
+    face.setVideo('vid-key-keep')
+    face.set('enabled', false)
+    setItem.mockClear()
+    face.applyPatch!({
+      light: undefined,
+      dark: undefined,
+      scrim: 0.25,
+    })
+    expect(setItem).toHaveBeenCalledTimes(1)
+    const afterVideo = store.getSnapshot().settings
+    expect(afterVideo.backgroundVideo).toBe('vid-key-keep')
+    expect(afterVideo.enabled).toBe(false)
+    expect(afterVideo.scrim).toBe(0.25)
+    expect(afterVideo.light.accent).toBe('#123456')
+    expect(afterVideo.dark.accent).toBe('#abcdef')
   })
 
   it('falls back to built-in strings when ctx.locale.bind or the bound translator throws', () => {
@@ -759,5 +836,104 @@ describe('apply write path (localStorage)', () => {
     face.set('glassBlur', 4)
     expect(delImage).not.toHaveBeenCalledWith('img-keep')
     expect(delVideo).not.toHaveBeenCalled()
+  })
+
+  it('applyPatch with partial light/dark preserves untouched roles from current and latest cross-tab storage', () => {
+    const { store, face } = mount()
+    face.setModeRole!('light', 'border', '#cccccc')
+    face.setModeRole!('light', 'background', '#f7f8fa')
+    face.setModeRole!('dark', 'accent', '#7c9cff')
+    face.setModeRole!('dark', 'border', '#333333')
+
+    // Partial light patch without spreading other roles preserves existing light and dark roles.
+    face.applyPatch!({
+      light: { accent: '#123456', preset: 'custom' },
+    })
+
+    const snap1 = store.getSnapshot().settings
+    expect(snap1.light.accent).toBe('#123456')
+    expect(snap1.light.preset).toBe('custom')
+    expect(snap1.light.border).toBe('#cccccc')
+    expect(snap1.light.background).toBe('#f7f8fa')
+    expect(snap1.dark.accent).toBe('#7c9cff')
+    expect(snap1.dark.border).toBe('#333333')
+
+    // Another tab updates localStorage directly before StorageEvent arrives.
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      ...snap1,
+      light: { ...snap1.light, border: '#dddddd', panel: '#fafafa' },
+      dark: { ...snap1.dark, border: '#444444', panel: '#1e1e22' },
+    }))
+
+    // Partial patch with an explicit undefined role must keep both the cross-tab roles and existing accent.
+    face.applyPatch!({
+      light: { accent: '#654321', preset: 'custom' },
+    })
+    const snap2 = store.getSnapshot().settings
+    expect(snap2.light.accent).toBe('#654321')
+    expect(snap2.light.border).toBe('#dddddd')
+    expect(snap2.light.panel).toBe('#fafafa')
+    expect(snap2.dark.border).toBe('#444444')
+    expect(snap2.dark.panel).toBe('#1e1e22')
+
+    face.applyPatch!({
+      light: { accent: undefined, border: '#abcdef' },
+    })
+    const snap3 = store.getSnapshot().settings
+    expect(snap3.light.accent).toBe('#654321')
+    expect(snap3.light.border).toBe('#abcdef')
+    expect(snap3.light.panel).toBe('#fafafa')
+    expect(snap3.dark.border).toBe('#444444')
+  })
+
+  it('migrates legacy flat { background: #112233 }, clears dark + top-level mirror on resetMode(dark), and exports empty colors.background', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ background: '#112233' }))
+    const { store, face } = mount()
+
+    // Legacy dark color was migrated into dark.background (with top-level mirror)
+    expect(store.getSnapshot().settings.dark.background).toBe('#112233')
+    expect(buildSnapshotObject(store.getSnapshot().settings).colors.background).toBe('#112233')
+
+    // Resetting dark clears both dark.background and the stale top-level mirror
+    face.resetMode!('dark')
+    const afterReset = store.getSnapshot().settings
+    expect(afterReset.dark.background).toBe('')
+    expect(afterReset.background).toBe('')
+    expect(buildSnapshotObject(afterReset).colors.background).toBe('')
+  })
+
+  it('applyPatch clears stale top-level role mirrors only when explicitly clearing mode roles leaves both empty', () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        ...DEFAULT_SETTINGS,
+        background: '#112233',
+        accent: '#445566',
+        light: { ...DEFAULT_SETTINGS.light, background: '', accent: '' },
+        dark: { ...DEFAULT_SETTINGS.dark, background: '#112233', accent: '#445566', preset: 'custom' },
+      }),
+    )
+    const { store, face } = mount()
+
+    // Appearance-only patch must preserve legacy role mirrors
+    face.applyPatch!({ surfaceAlpha: 0.8 })
+    expect(store.getSnapshot().settings.background).toBe('#112233')
+    expect(store.getSnapshot().settings.accent).toBe('#445566')
+
+    // Clearing mode roles explicitly to '' when both modes end up '' clears the stale top-level mirror
+    face.applyPatch!({
+      light: { background: '', accent: '', preset: 'custom' },
+      dark: { background: '', accent: '#abcdef', preset: 'custom' },
+      preset: 'custom',
+    })
+    const afterPatch = store.getSnapshot().settings
+    expect(afterPatch.background).toBe('')
+    expect(afterPatch.light.background).toBe('')
+    expect(afterPatch.dark.background).toBe('')
+    // accent still set in dark mode, so mirror stays untouched
+    expect(afterPatch.accent).toBe('#445566')
+    expect(afterPatch.dark.accent).toBe('#abcdef')
+    expect(storedSettings()?.background).toBe('')
+    expect(buildSnapshotObject(afterPatch).colors.background).toBe('')
   })
 })

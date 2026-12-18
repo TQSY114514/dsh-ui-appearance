@@ -29,6 +29,7 @@
   "packageManager": "pnpm@10.34.5",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
+  "icon": "./assets/icon.svg",
   "exports": {
     ".": {
       "types": "./lib/index.d.ts",
@@ -47,6 +48,7 @@
   },
   "files": [
     "lib",
+    "assets/icon.svg",
     "cordis.patch.yml"
   ],
   "dsh": {

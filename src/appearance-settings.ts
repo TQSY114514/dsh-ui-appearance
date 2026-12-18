@@ -3,6 +3,21 @@
 /** Settings namespace owned by the appearance plugin (kept for the record). */
 export const APPEARANCE_SETTINGS_NAMESPACE = 'ui-appearance'
 
+/** Persisted settings schema version. */
+export const SETTINGS_SCHEMA_VERSION = 2
+
+/** Supported background media fit modes. */
+export type BackgroundFit = 'cover' | 'contain'
+
+/** Valid background media fit modes. */
+export const BACKGROUND_FITS = ['cover', 'contain'] as const
+
+/** Preset IDs that bias the theme toward dark mode. */
+const DARK_PRESET_IDS = ['midnight', 'ocean', 'forest', 'rose', 'monochrome']
+
+/** Preset IDs that bias the theme toward light mode. */
+const LIGHT_PRESET_IDS: readonly string[] = ['dawn', 'sky', 'mint', 'sakura', 'clay']
+
 /** Max background image blur in px (schema bound). */
 export const BACKGROUND_BLUR_MAX = 30
 
@@ -73,6 +88,8 @@ export const DEFAULT_DARK_THEME: ModeThemeSettings = { ...DEFAULT_MODE_THEME }
  * stock value as the default.
  */
 export interface AppearanceSettings extends AppearanceColors {
+  /** Schema version of the persisted settings record. */
+  schemaVersion: number
   /** Master toggle; `false` retracts all DOM/token mutations while preserving saved settings & IndexedDB media. */
   enabled: boolean
   /** Performance degradation mode; `'auto'` follows system `prefers-reduced-transparency` / `prefers-reduced-motion`. */
@@ -85,13 +102,19 @@ export interface AppearanceSettings extends AppearanceColors {
   backgroundImage: string
   /** IndexedDB key of the background video; '' clears the video. */
   backgroundVideo: string
+  /** Background media sizing mode ('cover' fills viewport, 'contain' fits whole media). */
+  backgroundFit: BackgroundFit
+  /** Background media horizontal focal point percentage, 0..100 (default 50). */
+  backgroundPositionX: number
+  /** Background media vertical focal point percentage, 0..100 (default 50). */
+  backgroundPositionY: number
   /** The background image was analyzed as predominantly dark. */
   imageDark: boolean
   /** Background image layer opacity, 0..1. */
   backgroundOpacity: number
   /** Background image blur in px, 0..30. */
   backgroundBlur: number
-  /** Readability scrim over the background image, 0..1 (0 = no veil). */
+  /** Bidirectional background readability veil, -1..1 (< 0 darkens with deep veil, 0 = none, > 0 lightens with white veil). */
   scrim: number
   /** UI surface opacity, 0..1 (1 = fully opaque surfaces). */
   surfaceAlpha: number
@@ -115,8 +138,15 @@ export interface AppearanceSettings extends AppearanceColors {
   preset: string
 }
 
+/** Partial settings patch supporting partial light and dark mode theme updates. */
+export type AppearanceSettingsPatch = Omit<Partial<AppearanceSettings>, 'light' | 'dark'> & {
+  light?: Partial<ModeThemeSettings>
+  dark?: Partial<ModeThemeSettings>
+}
+
 /** The section with every color role left stock and every effect off. */
 export const DEFAULT_SETTINGS: AppearanceSettings = {
+  schemaVersion: SETTINGS_SCHEMA_VERSION,
   enabled: true,
   lowPowerMode: 'auto',
   accent: '',
@@ -130,6 +160,9 @@ export const DEFAULT_SETTINGS: AppearanceSettings = {
   dark: { ...DEFAULT_DARK_THEME },
   backgroundImage: '',
   backgroundVideo: '',
+  backgroundFit: 'cover',
+  backgroundPositionX: 50,
+  backgroundPositionY: 50,
   imageDark: false,
   backgroundOpacity: 1,
   backgroundBlur: 0,
@@ -147,9 +180,11 @@ export const DEFAULT_SETTINGS: AppearanceSettings = {
 
 /** Number fields and their schema bounds, used to sanitize persisted input. */
 const NUMERIC_BOUNDS: Record<string, { min: number; max: number }> = {
+  backgroundPositionX: { min: 0, max: 100 },
+  backgroundPositionY: { min: 0, max: 100 },
   backgroundOpacity: { min: 0, max: 1 },
   backgroundBlur: { min: 0, max: BACKGROUND_BLUR_MAX },
-  scrim: { min: 0, max: 1 },
+  scrim: { min: -1, max: 1 },
   surfaceAlpha: { min: 0, max: 1 },
   sidebarAlpha: { min: 0, max: 1 },
   modalAlpha: { min: 0, max: 1 },
@@ -178,7 +213,7 @@ function isDarkHex(hex: string): boolean {
   const r = parseInt(hex.slice(1, 3), 16) / 255
   const g = parseInt(hex.slice(3, 5), 16) / 255
   const b = parseInt(hex.slice(5, 7), 16) / 255
-  const linear = (c: number): number => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+  const linear = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
   return (0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)) < 0.18
 }
 
@@ -207,12 +242,14 @@ export function sanitizeModeTheme(raw: unknown, fallback: ModeThemeSettings = DE
  * Legacy persisted `1`/`0` booleans (older checkbox writes) are coerced to
  * real booleans so existing users keep their settings.
  * @param raw - the parsed localStorage section, or any foreign value.
- * @param fallback - optional fallback values for `enabled` / `lowPowerMode` when omitted in `raw`.
+ * @param fallback - optional fallback values when omitted in `raw`.
  * @returns a complete, schema-valid settings section.
  */
 export function sanitizeSettings(
   raw: unknown,
-  fallback?: Partial<Pick<AppearanceSettings, 'enabled' | 'lowPowerMode'>>,
+  fallback?: Partial<
+    Pick<AppearanceSettings, 'enabled' | 'lowPowerMode' | 'backgroundFit' | 'backgroundPositionX' | 'backgroundPositionY'>
+  >,
 ): AppearanceSettings {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     return {
@@ -246,7 +283,7 @@ export function sanitizeSettings(
   } else {
     // 3. Legacy migration: migrate flat settings into mode configurations
     const isDark = (result.background !== '' && isDarkHex(result.background))
-      || ['midnight', 'ocean', 'forest', 'rose', 'monochrome'].includes(result.preset)
+      || DARK_PRESET_IDS.includes(result.preset)
     const legacyTheme: ModeThemeSettings = {
       accent: result.accent,
       background: result.background,
@@ -305,7 +342,8 @@ export function sanitizeSettings(
   for (const [field, { min, max }] of Object.entries(NUMERIC_BOUNDS)) {
     const value = source[field]
     if (typeof value === 'number' && Number.isFinite(value)) {
-      index[field] = Math.min(max, Math.max(min, value))
+      const clamped = Math.min(max, Math.max(min, value))
+      index[field] = clamped === 0 ? 0 : clamped
     }
   }
   for (const field of BOOLEAN_FIELDS) {
@@ -331,15 +369,70 @@ export function sanitizeSettings(
     result.lowPowerMode = 'auto'
   }
 
+  const backgroundFit = source.backgroundFit
+  if (typeof backgroundFit === 'string' && BACKGROUND_FITS.includes(backgroundFit as BackgroundFit)) {
+    result.backgroundFit = backgroundFit as BackgroundFit
+  } else if (
+    backgroundFit === undefined
+    && typeof fallback?.backgroundFit === 'string'
+    && BACKGROUND_FITS.includes(fallback.backgroundFit)
+  ) {
+    result.backgroundFit = fallback.backgroundFit
+  } else {
+    result.backgroundFit = 'cover'
+  }
+  if (
+    source.backgroundPositionX === undefined
+    && typeof fallback?.backgroundPositionX === 'number'
+    && Number.isFinite(fallback.backgroundPositionX)
+    && fallback.backgroundPositionX >= 0
+    && fallback.backgroundPositionX <= 100
+  ) {
+    result.backgroundPositionX = fallback.backgroundPositionX
+  }
+  if (
+    source.backgroundPositionY === undefined
+    && typeof fallback?.backgroundPositionY === 'number'
+    && Number.isFinite(fallback.backgroundPositionY)
+    && fallback.backgroundPositionY >= 0
+    && fallback.backgroundPositionY <= 100
+  ) {
+    result.backgroundPositionY = fallback.backgroundPositionY
+  }
+
+  // Deterministic v1 -> v2 scrim migration: legacy v1 records lacked schemaVersion
+  // and stored positive-only scrim whose dark-mode rendering used a dark veil.
+  if (
+    source.schemaVersion === undefined
+    && typeof source.scrim === 'number'
+    && Number.isFinite(source.scrim)
+    && source.scrim > 0
+  ) {
+    const isLightActive = LIGHT_PRESET_IDS.includes(result.preset)
+    const hasDarkConfig = (result.dark.background !== '' && isDarkHex(result.dark.background))
+      || DARK_PRESET_IDS.includes(result.dark.preset)
+      || DARK_PRESET_IDS.includes(result.preset)
+      || (result.background !== '' && isDarkHex(result.background))
+      || result.imageDark
+    const isDarkBiased = !isLightActive && hasDarkConfig
+    const clampedScrim = Math.min(1, source.scrim)
+    result.scrim = isDarkBiased ? -clampedScrim : clampedScrim
+  }
+  result.schemaVersion = SETTINGS_SCHEMA_VERSION
+
   // Reconciliation for sidebarAlpha and sidebarOpaque (backward compatibility):
+  const clampZeroSafe = (n: number): number => {
+    const c = Math.min(1, Math.max(0, n))
+    return c === 0 ? 0 : c
+  }
   if (typeof source.sidebarAlpha === 'number' && Number.isFinite(source.sidebarAlpha)) {
-    result.sidebarAlpha = Math.min(1, Math.max(0, source.sidebarAlpha))
+    result.sidebarAlpha = clampZeroSafe(source.sidebarAlpha)
     result.sidebarOpaque = result.sidebarAlpha === 1
   } else if (source.sidebarOpaque === true) {
     result.sidebarAlpha = 1
     result.sidebarOpaque = true
   } else if (source.sidebarOpaque === false && typeof source.surfaceAlpha === 'number') {
-    result.sidebarAlpha = Math.min(1, Math.max(0, source.surfaceAlpha))
+    result.sidebarAlpha = Number.isFinite(source.surfaceAlpha) ? clampZeroSafe(source.surfaceAlpha) : 1
     result.sidebarOpaque = result.sidebarAlpha === 1
   } else {
     result.sidebarAlpha = 1
@@ -348,14 +441,14 @@ export function sanitizeSettings(
 
   // Reconciliation for modalAlpha (defaults to 1 for readability):
   if (typeof source.modalAlpha === 'number' && Number.isFinite(source.modalAlpha)) {
-    result.modalAlpha = Math.min(1, Math.max(0, source.modalAlpha))
+    result.modalAlpha = clampZeroSafe(source.modalAlpha)
   } else {
     result.modalAlpha = 1
   }
 
   // Reconciliation for popoverAlpha (defaults to 1 for readability):
   if (typeof source.popoverAlpha === 'number' && Number.isFinite(source.popoverAlpha)) {
-    result.popoverAlpha = Math.min(1, Math.max(0, source.popoverAlpha))
+    result.popoverAlpha = clampZeroSafe(source.popoverAlpha)
   } else {
     result.popoverAlpha = 1
   }

@@ -357,6 +357,10 @@ async function readStyles(page: Page, selector: string, pseudo?: string) {
         pointerEvents: cs.pointerEvents,
         backdropFilter: cs.backdropFilter,
         filter: cs.filter,
+        backgroundSize: cs.backgroundSize,
+        backgroundPosition: cs.backgroundPosition,
+        objectFit: cs.objectFit,
+        objectPosition: cs.objectPosition,
       }
     },
     { sel: selector, ps: pseudo },
@@ -916,5 +920,71 @@ describe('Chromium CSS & contrast regressions', () => {
     )
     await assertBrandOnInkContrast('body')
     await assertBrandOnInkContrast('[role="dialog"]')
+  })
+
+  it('15. applies background fit, focal position to image/video, and mode-independent bidirectional scrim in Chromium', async () => {
+    // 1. Light mode: contain + 50% 0% position + negative scrim (-0.5 -> dark veil)
+    await renderFixture(
+      page,
+      applierBundleCode,
+      full({
+        backgroundImage: 'data:image/webp;base64,AAAA',
+        backgroundFit: 'contain',
+        backgroundPositionX: 50,
+        backgroundPositionY: 0,
+        scrim: -0.5,
+      }),
+      'light',
+    )
+
+    const bgBefore = await readStyles(page, `#${BG_LAYER_ID}`, '::before')
+    const bgAfterLight = await readStyles(page, `#${BG_LAYER_ID}`, '::after')
+    expect(bgBefore.backgroundSize).toBe('contain')
+    expect(bgBefore.backgroundPosition).toBe('50% 0%')
+    expect(parseRgba(bgAfterLight.backgroundColor)).toEqual({ r: 8, g: 10, b: 18, a: 0.5 })
+
+    const containRect = await page.evaluate((bgId) => {
+      const layer = document.getElementById(bgId)
+      if (!layer) throw new Error('Missing bg layer')
+      const r = layer.getBoundingClientRect()
+      return { left: r.left, top: r.top, width: r.width, height: r.height, iw: window.innerWidth, ih: window.innerHeight }
+    }, BG_LAYER_ID)
+    expect(containRect.left).toBe(0)
+    expect(containRect.top).toBe(0)
+    expect(containRect.width).toBe(containRect.iw)
+    expect(containRect.height).toBe(containRect.ih)
+
+    // Video element inside #dsw-appearance-bg[data-video] inherits object-fit & object-position
+    await page.evaluate((bgId) => {
+      const layer = document.getElementById(bgId)
+      if (!layer) throw new Error('Missing bg layer')
+      const video = document.createElement('video')
+      layer.append(video)
+      layer.setAttribute('data-video', '')
+    }, BG_LAYER_ID)
+    const videoStyles = await readStyles(page, `#${BG_LAYER_ID} video`)
+    expect(videoStyles.objectFit).toBe('contain')
+    expect(videoStyles.objectPosition).toBe('50% 0%')
+
+    // 2. Dark mode: cover (default) keeps -48px bleed + positive scrim (+0.5 -> white veil)
+    await renderFixture(
+      page,
+      applierBundleCode,
+      full({
+        backgroundImage: 'data:image/webp;base64,AAAA',
+        backgroundFit: 'cover',
+        scrim: 0.5,
+      }),
+      'dark',
+    )
+    const bgAfterDark = await readStyles(page, `#${BG_LAYER_ID}`, '::after')
+    expect(parseRgba(bgAfterDark.backgroundColor)).toEqual({ r: 255, g: 255, b: 255, a: 0.5 })
+    const coverRect = await page.evaluate((bgId) => {
+      const layer = document.getElementById(bgId)
+      if (!layer) throw new Error('Missing bg layer')
+      const r = layer.getBoundingClientRect()
+      return { left: r.left, top: r.top }
+    }, BG_LAYER_ID)
+    expect(coverRect).toEqual({ left: -48, top: -48 })
   })
 })

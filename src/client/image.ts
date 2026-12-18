@@ -5,6 +5,8 @@
  * otherwise stored as the original bytes — no recompression, no quality loss.
  */
 
+import { hexToOklch, oklchToHex, rgbToOklch } from './color.ts'
+
 /** Input file size cap (bytes). Deliberately generous: images persist in
  * IndexedDB, not localStorage, so this is a sanity guard against absurd
  * files (multi-hundred-MB scans), not a real constraint. */
@@ -27,11 +29,14 @@ const ACCENT_HUE_BUCKETS = 12
 /** Saturation floor for a pixel to count toward the accent (ignores grays). */
 const ACCENT_MIN_SATURATION = 0.18
 
-/** Target lightness the sampled accent is normalized to. */
-const ACCENT_TARGET_LIGHTNESS = 0.46
+/** Target OKLCH lightness the sampled accent is normalized to. */
+const ACCENT_TARGET_OKLCH_L = 0.56
 
-/** Target saturation the sampled accent is normalized to. */
-const ACCENT_TARGET_SATURATION = 0.5
+/** Minimum OKLCH chroma for the normalized accent color. */
+const ACCENT_MIN_OKLCH_C = 0.11
+
+/** Maximum OKLCH chroma for the normalized accent color. */
+const ACCENT_MAX_OKLCH_C = 0.17
 
 /** MIME types accepted by the upload controls. */
 export const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif']
@@ -167,40 +172,9 @@ export function sampleAccentColor(bmp: ImageBitmap): string | null {
   const r = rSum! / count!
   const g = gSum! / count!
   const b = bSum! / count!
-  return hslToHex(rgbToHsl(r, g, b, ACCENT_TARGET_SATURATION, ACCENT_TARGET_LIGHTNESS))
-}
-
-/** RGB (0..1) → HSL, optionally re-clamped to the given saturation/lightness. */
-function rgbToHsl(r: number, g: number, b: number, sat?: number, light?: number): [number, number, number] {
-  const max = Math.max(r, g, b)
-  const min = Math.min(r, g, b)
-  const l = (max + min) / 2
-  let h = 0
-  let s = 0
-  if (max !== min) {
-    const delta = max - min
-    s = l > 0.5 ? delta / (2 - max - min) : delta / (max + min)
-    if (max === r) h = ((g - b) / delta + (g < b ? 6 : 0)) / 6
-    else if (max === g) h = ((b - r) / delta + 2) / 6
-    else h = ((r - g) / delta + 4) / 6
-  }
-  return [h, sat ?? s, light ?? l]
-}
-/** HSL (h: 0..1, s/l: 0..1) → `#rrggbb`. */
-function hslToHex([h, s, l]: [number, number, number]): string {
-  const hue = (h - Math.floor(h)) * 6
-  const c = (1 - Math.abs(2 * l - 1)) * s
-  const x = c * (1 - Math.abs((hue % 2) - 1))
-  const m = l - c / 2
-  let rgb: [number, number, number]
-  if (hue < 1) rgb = [c, x, 0]
-  else if (hue < 2) rgb = [x, c, 0]
-  else if (hue < 3) rgb = [0, c, x]
-  else if (hue < 4) rgb = [0, x, c]
-  else if (hue < 5) rgb = [x, 0, c]
-  else rgb = [c, 0, x]
-  const toHex = (v: number): string => Math.round((v + m) * 255).toString(16).padStart(2, '0')
-  return `#${toHex(rgb[0])}${toHex(rgb[1])}${toHex(rgb[2])}`
+  const oklch = rgbToOklch(r * 255, g * 255, b * 255)
+  const targetC = Math.min(Math.max(oklch.c, ACCENT_MIN_OKLCH_C), ACCENT_MAX_OKLCH_C)
+  return oklchToHex(ACCENT_TARGET_OKLCH_L, targetC, oklch.h)
 }
 
 /** One derived palette entry: role → hex. */
@@ -217,38 +191,35 @@ export interface DerivedPalette {
 
 /**
  * Derive a coordinated palette from one accent color for dark or light mode:
- * the background family steps through lightness, so the surfaces share the
- * wallpaper hue without all being the same color. The text role is
- * deliberately left alone — the user's text color stays in control.
+ * the background family steps through perceptual OKLCH lightness, so the
+ * surfaces share the wallpaper hue with uniform perceived luminance across
+ * hues. The text role is deliberately left alone — the user's text color
+ * stays in control.
  * @param accentHex - the sampled accent (`#rrggbb`).
  * @param isDark - whether to derive a dark or light mode palette (default true).
  * @returns the derived role colors.
  */
 export function derivePalette(accentHex: string, isDark: boolean = true): DerivedPalette {
-  const [h, s] = rgbToHsl(...hexToRgb(accentHex))
-  const hex = (sat: number, light: number): string => hslToHex([h, sat, light])
+  const { c, h } = hexToOklch(accentHex)
+  const hasChroma = c >= 0.005
   if (isDark) {
+    const surfC = hasChroma ? Math.min(c * 0.2, 0.032) : 0
+    const borderC = hasChroma ? Math.min(c * 0.16, 0.024) : 0
     return {
-      background: hex(s * 0.35, 0.1),
-      panel: hex(s * 0.35, 0.16),
-      input: hex(s * 0.35, 0.21),
-      border: hex(s * 0.25, 0.34),
+      background: oklchToHex(0.19, surfC, h),
+      panel: oklchToHex(0.24, surfC, h),
+      input: oklchToHex(0.29, surfC, h),
+      border: oklchToHex(0.4, borderC, h),
     }
   }
+  const surfC = hasChroma ? Math.min(c * 0.12, 0.018) : 0
+  const borderC = hasChroma ? Math.min(c * 0.14, 0.022) : 0
   return {
-    background: hex(s * 0.15, 0.98),
-    panel: hex(s * 0.20, 0.94),
+    background: oklchToHex(0.985, surfC, h),
+    panel: oklchToHex(0.955, surfC, h),
     input: '#ffffff',
-    border: hex(s * 0.20, 0.88),
+    border: oklchToHex(0.895, borderC, h),
   }
-}
-
-/** `#rrggbb` → RGB (0..1). */
-function hexToRgb(hex: string): [number, number, number] {
-  const r = Number.parseInt(hex.slice(1, 3), 16) / 255
-  const g = Number.parseInt(hex.slice(3, 5), 16) / 255
-  const b = Number.parseInt(hex.slice(5, 7), 16) / 255
-  return [r, g, b]
 }
 
 /**
