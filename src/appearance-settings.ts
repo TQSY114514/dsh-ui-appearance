@@ -37,6 +37,12 @@ export type AppearanceRole = typeof APPEARANCE_ROLES[number]
 /** Hex color fields, keyed by role. */
 export type AppearanceColors = Record<AppearanceRole, string>
 
+/** Supported low-power degradation modes. */
+export type LowPowerMode = 'auto' | 'on' | 'off'
+
+/** Valid low-power mode values. */
+export const LOW_POWER_MODES = ['auto', 'on', 'off'] as const
+
 /** Supported appearance theme modes. */
 export type ThemeMode = 'light' | 'dark'
 
@@ -67,6 +73,10 @@ export const DEFAULT_DARK_THEME: ModeThemeSettings = { ...DEFAULT_MODE_THEME }
  * stock value as the default.
  */
 export interface AppearanceSettings extends AppearanceColors {
+  /** Master toggle; `false` retracts all DOM/token mutations while preserving saved settings & IndexedDB media. */
+  enabled: boolean
+  /** Performance degradation mode; `'auto'` follows system `prefers-reduced-transparency` / `prefers-reduced-motion`. */
+  lowPowerMode: LowPowerMode
   /** Light mode theme configuration. */
   light: ModeThemeSettings
   /** Dark mode theme configuration. */
@@ -107,6 +117,8 @@ export interface AppearanceSettings extends AppearanceColors {
 
 /** The section with every color role left stock and every effect off. */
 export const DEFAULT_SETTINGS: AppearanceSettings = {
+  enabled: true,
+  lowPowerMode: 'auto',
   accent: '',
   background: '',
   panel: '',
@@ -149,7 +161,7 @@ const NUMERIC_BOUNDS: Record<string, { min: number; max: number }> = {
 }
 
 /** Boolean fields, used to sanitize persisted input. */
-const BOOLEAN_FIELDS = ['imageDark', 'sidebarOpaque'] as const
+const BOOLEAN_FIELDS = ['enabled', 'imageDark', 'sidebarOpaque'] as const
 
 /** Canonicalize a hex color: lowercase, 3-digit expanded to 6-digit. */
 function normalizeHex(value: string): string {
@@ -195,10 +207,20 @@ export function sanitizeModeTheme(raw: unknown, fallback: ModeThemeSettings = DE
  * Legacy persisted `1`/`0` booleans (older checkbox writes) are coerced to
  * real booleans so existing users keep their settings.
  * @param raw - the parsed localStorage section, or any foreign value.
+ * @param fallback - optional fallback values for `enabled` / `lowPowerMode` when omitted in `raw`.
  * @returns a complete, schema-valid settings section.
  */
-export function sanitizeSettings(raw: unknown): AppearanceSettings {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ...DEFAULT_SETTINGS }
+export function sanitizeSettings(
+  raw: unknown,
+  fallback?: Partial<Pick<AppearanceSettings, 'enabled' | 'lowPowerMode'>>,
+): AppearanceSettings {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return {
+      ...DEFAULT_SETTINGS,
+      light: { ...DEFAULT_LIGHT_THEME },
+      dark: { ...DEFAULT_DARK_THEME },
+    }
+  }
   const source = raw as Record<string, unknown>
   const result: AppearanceSettings = {
     ...DEFAULT_SETTINGS,
@@ -291,6 +313,22 @@ export function sanitizeSettings(raw: unknown): AppearanceSettings {
     if (typeof value === 'boolean') result[field] = value
     else if (value === 0) result[field] = false
     else if (value === 1) result[field] = true
+  }
+  if (source.enabled === undefined && typeof fallback?.enabled === 'boolean') {
+    result.enabled = fallback.enabled
+  }
+
+  const lowPowerMode = source.lowPowerMode
+  if (typeof lowPowerMode === 'string' && LOW_POWER_MODES.includes(lowPowerMode as LowPowerMode)) {
+    result.lowPowerMode = lowPowerMode as LowPowerMode
+  } else if (
+    lowPowerMode === undefined
+    && typeof fallback?.lowPowerMode === 'string'
+    && LOW_POWER_MODES.includes(fallback.lowPowerMode)
+  ) {
+    result.lowPowerMode = fallback.lowPowerMode
+  } else {
+    result.lowPowerMode = 'auto'
   }
 
   // Reconciliation for sidebarAlpha and sidebarOpaque (backward compatibility):

@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": []
+  },
+  "include": ["scripts/check-host-drift.ts", "scripts/node-types.d.ts", "tests/check-host-drift.spec.ts"],
+  "exclude": []
+}

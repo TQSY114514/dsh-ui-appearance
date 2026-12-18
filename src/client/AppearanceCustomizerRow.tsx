@@ -1,24 +1,26 @@
 /**
- * The Appearance customizer row registered into the General section item slot
- * (below ui-theme's Appearance preference row): preset chips, eight color
- * pickers, the background upload/drop zone with opacity and blur sliders, and
- * the interface transparency / glass sliders. All writes go through the
- * injected face; the scope round-trip reconciles.
+ * The Appearance customizer section registered into the `settings.section` slot:
+ * master power switch, light/dark mode tabs, preset chips, six color pickers,
+ * background upload/drop zone with opacity and blur sliders, low-power mode
+ * control, interface transparency/glass sliders, and color-scheme import/export.
+ * All writes go through the injected face; the store round-trip reconciles.
  */
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import clsx from 'clsx'
 import {
-  DisclosureRow,
   IconPersonalizationOutline16,
   IconPersonalizationOutlineMedium,
   IconPersonalizationOutlineRegular,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
-import { APPEARANCE_ROLES, type AppearanceRole, type AppearanceSettings, type ThemeMode } from '../appearance-settings.ts'
+import {
+  APPEARANCE_ROLES, LOW_POWER_MODES,
+  type AppearanceRole, type AppearanceSettings, type ThemeMode,
+} from '../appearance-settings.ts'
 import { formatHex, isHexColor, parseHex } from './color.ts'
 import { ACCEPTED_IMAGE_TYPES, derivePalette, MAX_INPUT_BYTES, prepareImage } from './image.ts'
 import { getImage, saveImage } from './image-store.ts'
-import { ACCEPTED_VIDEO_TYPES, deleteVideo, isVideoFile, MAX_VIDEO_BYTES, saveVideo } from './video-store.ts'
+import { ACCEPTED_VIDEO_TYPES, isVideoFile, MAX_VIDEO_BYTES, saveVideo } from './video-store.ts'
 import { classifyUrl, loadImageFromUrl, loadVideoFromUrl, urlToName, UrlLoadFailure, type UrlLoadError } from './url-load.ts'
 import { exportColorScheme, parseColorScheme } from './color-scheme.ts'
 import {
@@ -29,10 +31,12 @@ import type { AppearanceKey } from './locales.ts'
 import type { createAppearanceRowStore } from './settings-store.ts'
 import css from './AppearanceCustomizerRow.module.css'
 
-/** Injected business face: the row's whole write path. */
+/** Injected business face: the section's whole write path. */
 export interface AppearanceCustomizerInjected {
   /** Update one settings field (optimistic + debounced persistence). */
   set: (field: keyof AppearanceSettings, value: string | number | boolean) => void
+  /** Merge a partial settings patch atomically and flush immediately. */
+  applyPatch?: (partial: Partial<AppearanceSettings>) => void
   /** Update one role color in a specific mode (light or dark). */
   setModeRole?: (mode: ThemeMode, role: AppearanceRole, value: string) => void
   /** Set or clear the background image (null removes it). */
@@ -55,7 +59,7 @@ export interface AppearanceCustomizerInjected {
 
 /** Full component props: runtime share + store share + locale seat + injected face. */
 export type AppearanceCustomizerComponentProps =
-  PropsRuntime<'settings.general.item'> & PropsStore<ReturnType<typeof createAppearanceRowStore>>
+  PropsRuntime<'settings.section' | 'settings.general.item'> & PropsStore<ReturnType<typeof createAppearanceRowStore>>
   & PropsLocale<'settings.appearance'> & AppearanceCustomizerInjected
 
 /** Stock display color per role and mode, shown when the role is unset
@@ -218,6 +222,15 @@ function detectHostDark(): boolean {
     || (document.documentElement?.getAttribute('data-theme') === 'dark')
 }
 
+/** Whether the OS/browser currently prefers reduced motion or reduced transparency. */
+function detectSystemReduced(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return Boolean(
+    window.matchMedia('(prefers-reduced-motion: reduce)')?.matches
+    || window.matchMedia('(prefers-reduced-transparency: reduce)')?.matches,
+  )
+}
+
 /** Map a remote-load failure code to the localized message key. */
 function urlErrorText(code: UrlLoadError, t: (key: AppearanceKey) => string): string {
   const key: AppearanceKey = `background.urlError.${code}` as AppearanceKey
@@ -276,7 +289,6 @@ export function AppearanceCustomizerRow({
 }: AppearanceCustomizerComponentProps) {
   const settings = useStore(s => s.settings)
   const videoPlaybackError = useStore(s => s.videoPlaybackError)
-  const [open, setOpen] = useState(false)
   const [reading, setReading] = useState(false)
   const [readError, setReadError] = useState<'type' | 'size' | 'read' | null>(null)
   const [videoReading, setVideoReading] = useState(false)
@@ -300,6 +312,7 @@ export function AppearanceCustomizerRow({
   const [hostDarkMode, setHostDarkMode] = useState(detectHostDark)
   const currentHostMode: ThemeMode = hostDarkMode ? 'dark' : 'light'
   const [activeMode, setActiveMode] = useState<ThemeMode>(() => (detectHostDark() ? 'dark' : 'light'))
+  const [systemReduced, setSystemReduced] = useState(detectSystemReduced)
 
   useEffect(() => {
     const update = (): void => { setHostDarkMode(detectHostDark()) }
@@ -315,6 +328,19 @@ export function AppearanceCustomizerRow({
     return () => {
       observer.disconnect()
       mql?.removeEventListener?.('change', update)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const update = (): void => { setSystemReduced(detectSystemReduced()) }
+    const motionMql = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const transparencyMql = window.matchMedia('(prefers-reduced-transparency: reduce)')
+    motionMql?.addEventListener?.('change', update)
+    transparencyMql?.addEventListener?.('change', update)
+    return () => {
+      motionMql?.removeEventListener?.('change', update)
+      transparencyMql?.removeEventListener?.('change', update)
     }
   }, [])
 
@@ -349,8 +375,15 @@ export function AppearanceCustomizerRow({
     set('preset', 'custom')
   }
 
+  const clearBackgroundErrors = (): void => {
+    setReadError(null)
+    setVideoError(null)
+    setUrlError(null)
+  }
+
   const readFile = async (file: File | undefined): Promise<void> => {
     if (file === undefined) return
+    clearBackgroundErrors()
     // Pre-classify the common failures so the hint can say why; the same
     // guards stay authoritative inside readImageFile.
     if (!file.type.startsWith('image/')) {
@@ -362,7 +395,6 @@ export function AppearanceCustomizerRow({
       return
     }
     setReading(true)
-    setReadError(null)
     try {
       const payload = await prepareImage(file)
       // Store by reference; the settings only carry the record key.
@@ -379,6 +411,7 @@ export function AppearanceCustomizerRow({
   }
   const readVideo = async (file: File | undefined): Promise<void> => {
     if (file === undefined) return
+    clearBackgroundErrors()
     if (!isVideoFile(file)) {
       setVideoError('type')
       return
@@ -388,12 +421,7 @@ export function AppearanceCustomizerRow({
       return
     }
     setVideoReading(true)
-    setVideoError(null)
     try {
-      // Replacing a video must drop the previous IndexedDB record, or the
-      // store accumulates one entry per upload.
-      const oldKey = settings.backgroundVideo
-      if (oldKey !== '') void deleteVideo(oldKey)
       const key = await saveVideo(file, file.name)
       setVideo(key)
     } catch {
@@ -403,20 +431,17 @@ export function AppearanceCustomizerRow({
     }
   }
   const removeVideo = (): void => {
-    if (settings.backgroundVideo !== '') void deleteVideo(settings.backgroundVideo)
+    clearBackgroundErrors()
     setVideo(null)
   }
   const loadFromUrl = async (): Promise<void> => {
     const url = urlDraft.trim()
     if (url === '') return
+    clearBackgroundErrors()
     setUrlReading(true)
-    setUrlError(null)
     try {
       if (classifyUrl(url) === 'video') {
         const file = await loadVideoFromUrl(url)
-        // Replacing a video must drop the previous record (same rule as uploads).
-        const oldKey = settings.backgroundVideo
-        if (oldKey !== '') void deleteVideo(oldKey)
         const key = await saveVideo(file, file.name)
         setVideo(key)
       } else {
@@ -516,18 +541,35 @@ export function AppearanceCustomizerRow({
   }
 
   return (
-    <div className={css.group}>
-      <DisclosureRow
-        icon={<PersonalizationIcon />}
-        title={t('row.title')}
-        open={open}
-        expandable
-        expandOnRowClick
-        onToggle={() => { setOpen(value => !value) }}
-      >
-        <div className={css.body} onClick={event => { event.stopPropagation() }}>
+    <div className={css.page}>
+      <div className={css.pageHeader}>
+        <div className={css.pageHeaderText}>
+          <div className={css.headingRow}>
+            <span className={css.headingIcon}><PersonalizationIcon /></span>
+            <h2 className={css.heading}>{t('nav.title')}</h2>
+          </div>
+          <p className={css.subtitle}>{t('page.subtitle')}</p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={settings.enabled}
+          aria-label={t('toggle.enabled')}
+          className={clsx(css.switch, settings.enabled && css.switchOn)}
+          onClick={() => { set('enabled', !settings.enabled) }}
+        >
+          <span className={css.switchThumb} aria-hidden="true" />
+        </button>
+      </div>
+
+      {!settings.enabled ? (
+        <div className={css.disabledNotice} role="status">
+          {t('toggle.disabledHint')}
+        </div>
+      ) : (
+        <div className={css.body}>
           <div className={css.modeSelectorRow}>
-            <div className={css.modeSegmented} role="tablist" aria-label={t('row.title')}>
+            <div className={css.modeSegmented} role="tablist" aria-label={t('nav.title')}>
               <button
                 type="button"
                 role="tab"
@@ -616,7 +658,7 @@ export function AppearanceCustomizerRow({
               {settings.backgroundImage !== '' && (
                 <>
                   <BackgroundThumb token={settings.backgroundImage} />
-                  <button type="button" className={css.ghostButton} onClick={() => { setImage(null) }}>
+                  <button type="button" className={css.ghostButton} onClick={() => { clearBackgroundErrors(); setImage(null) }}>
                     {t('background.remove')}
                   </button>
                 </>
@@ -712,6 +754,27 @@ export function AppearanceCustomizerRow({
 
           <div className={css.section}>
             <div className={css.sectionTitle}>{t('surface.title')}</div>
+            <div className={css.lowPowerRow}>
+              <span className={css.lowPowerLabel}>{t('lowPower.title')}</span>
+              <div className={css.segmented} role="radiogroup" aria-label={t('lowPower.title')}>
+                {LOW_POWER_MODES.map(mode => (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={settings.lowPowerMode === mode}
+                    className={clsx(css.segmentedBtn, settings.lowPowerMode === mode && css.segmentedBtnActive)}
+                    onClick={() => { set('lowPowerMode', mode) }}
+                  >
+                    {t(`lowPower.${mode}` as AppearanceKey)}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className={css.hint}>{t('lowPower.hint')}</div>
+            {settings.lowPowerMode === 'auto' && systemReduced && (
+              <div className={css.autoActiveHint} role="status">{t('lowPower.autoActiveHint')}</div>
+            )}
             <Slider
               label={t('surface.opacity')}
               value={settings.surfaceAlpha}
@@ -840,7 +903,10 @@ export function AppearanceCustomizerRow({
             </button>
           </div>
         </div>
-      </DisclosureRow>
+      )}
     </div>
   )
 }
+
+/** Alias exported for the upgraded `settings.section` slot registration. */
+export const AppearanceSettingsSection = AppearanceCustomizerRow

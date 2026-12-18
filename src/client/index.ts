@@ -4,8 +4,8 @@
  * its hard-coded product namespaces to browser clients, so a third-party
  * namespace cannot be written through the settings RPC), projects every
  * change onto the document through the DOM applier (theme token overrides +
- * background layer), and registers the customizer row into the settings
- * General section. Settings writes are synchronous: update the section,
+ * background layer), and registers the customizer section into the settings
+ * section slot. Settings writes are synchronous: update the section,
  * persist it, publish to the store and the applier. Background media live in
  * IndexedDB as blobs (settings only carry record keys) and resolve
  * asynchronously inside the applier. Cross-tab sync rides the `storage`
@@ -14,7 +14,7 @@
 import type { BoundActions } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 // Type-only: pulls the locale and theme Context merges plus the settings
-// slot declarations ('settings.general.item' lives in the settings domain's
+// slot declarations ('settings.section' lives in the settings domain's
 // client contract). No settings scope: the gateway refuses non-product
 // namespaces, so settings persist in localStorage instead.
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -26,7 +26,7 @@ import { createAppearanceRowStore } from './settings-store.ts'
 import { en, zh, type AppearanceKey } from './locales.ts'
 import {
   APPEARANCE_ROLES, DEFAULT_SETTINGS, DEFAULT_LIGHT_THEME, DEFAULT_DARK_THEME, sanitizeSettings,
-  type AppearanceRole, type AppearanceSettings, type ThemeMode,
+  type AppearanceRole, type AppearanceSettings, type ModeThemeSettings, type ThemeMode,
 } from '../appearance-settings.ts'
 import { APPEARANCE_PRESETS, LIGHT_PRESETS, DARK_PRESETS } from './tokens.ts'
 import { AppearanceApplier } from './applier.ts'
@@ -54,19 +54,42 @@ export const inject = ['slots', 'locale', 'theme']
 /** localStorage key holding the whole settings section. */
 export const STORAGE_KEY = 'dsh-ui-appearance.settings'
 
+/** Create a fresh clone of DEFAULT_SETTINGS with isolated nested mode objects. */
+function defaultClone(): AppearanceSettings {
+  return {
+    ...DEFAULT_SETTINGS,
+    light: { ...DEFAULT_LIGHT_THEME },
+    dark: { ...DEFAULT_DARK_THEME },
+  }
+}
+
 /**
- * Read the persisted section, tolerating a missing, corrupt, or out-of-schema
- * entry: parse failures fall back to the stock defaults, and every parsed
- * field is validated against the schema bounds before it reaches the UI.
+ * Read the raw serialized section from localStorage, returning null when
+ * missing or undefined when storage access throws.
+ */
+function readRawStorage(): string | null | undefined {
+  try {
+    return localStorage.getItem(STORAGE_KEY)
+  } catch (_unreadableStorage) {
+    return undefined
+  }
+}
+
+/**
+ * Parse and validate one raw persisted settings string, tolerating a missing,
+ * corrupt, or out-of-schema entry: parse failures fall back to defaults, and
+ * optional fallback preserves newer fields (`enabled`, `lowPowerMode`) when
+ * an older plugin client omits them.
+ * @param raw - raw localStorage JSON string, null, or undefined.
+ * @param fallback - optional settings snapshot to preserve omitted `enabled`/`lowPowerMode`.
  * @returns the stored settings, or the stock defaults.
  */
-function readStoredSettings(): AppearanceSettings {
+function parseStoredSettings(raw: string | null | undefined, fallback?: AppearanceSettings): AppearanceSettings {
+  if (raw === null || raw === undefined) return defaultClone()
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (raw === null) return { ...DEFAULT_SETTINGS }
-    return sanitizeSettings(JSON.parse(raw))
+    return sanitizeSettings(JSON.parse(raw), fallback)
   } catch (_unreadableStorage) {
-    return { ...DEFAULT_SETTINGS }
+    return defaultClone()
   }
 }
 
@@ -75,7 +98,7 @@ function readStoredSettings(): AppearanceSettings {
  * IndexedDB image store and swap the settings field to its record key.
  * Failures keep the legacy value — the applier passes inline data URLs
  * through untouched, so nothing breaks either way.
- * @param read - read the live backgroundImage token (detects races).
+ * @param read - sync and read the live backgroundImage token (detects races).
  * @param commitSwap - persist the swapped-in record key.
  */
 function migrateLegacyImage(read: () => string, commitSwap: (key: string) => void): void {
@@ -85,8 +108,8 @@ function migrateLegacyImage(read: () => string, commitSwap: (key: string) => voi
     try {
       const blob = await (await fetch(legacy)).blob()
       const key = await saveImage(blob, 'background')
-      // The user picked another background while migrating: drop our record,
-      // their choice is already persisted.
+      // The user picked another background (or another tab updated storage)
+      // while migrating: drop our record, their choice is already persisted.
       if (read() !== legacy) {
         void deleteImage(key)
         return
@@ -100,7 +123,7 @@ function migrateLegacyImage(read: () => string, commitSwap: (key: string) => voi
 
 /**
  * Client plugin body: load the persisted section, mount the DOM applier, and
- * register the customizer row into the General section.
+ * register the customizer into the settings section slot.
  * @param ctx - client cordis context.
  */
 export function apply(ctx: ClientContext): void {
@@ -108,7 +131,8 @@ export function apply(ctx: ClientContext): void {
 
   const store = createAppearanceRowStore()
   let bound: BoundActions<typeof store> | undefined
-  let current: AppearanceSettings = readStoredSettings()
+  let lastPersistedRaw: string | null = readRawStorage() ?? null
+  let current: AppearanceSettings = parseStoredSettings(lastPersistedRaw)
   let revision = 0
   let applier: AppearanceApplier | undefined
   // Decode failures can fire during the initial apply, before the slot has
@@ -148,6 +172,71 @@ export function apply(ctx: ClientContext): void {
     scheduleApply()
   }
 
+  const pendingDeleteImages = new Set<string>()
+  const pendingDeleteVideos = new Set<string>()
+
+  const queueImageDelete = (key: string): void => {
+    if (key !== '' && !key.startsWith('data:')) {
+      pendingDeleteImages.add(key)
+    }
+  }
+
+  const queueVideoDelete = (key: string): void => {
+    if (key !== '') {
+      pendingDeleteVideos.add(key)
+    }
+  }
+
+  const retainActiveMedia = (): void => {
+    pendingDeleteImages.delete(current.backgroundImage)
+    pendingDeleteVideos.delete(current.backgroundVideo)
+  }
+
+  const flushPendingMediaDeletes = (): void => {
+    for (const key of pendingDeleteImages) {
+      pendingDeleteImages.delete(key)
+      if (key !== current.backgroundImage) {
+        void deleteImage(key)
+      }
+    }
+    for (const key of pendingDeleteVideos) {
+      pendingDeleteVideos.delete(key)
+      if (key !== current.backgroundVideo) {
+        void deleteVideo(key)
+      }
+    }
+  }
+
+  /**
+   * Reconcile `current` against external localStorage writes (e.g. another tab
+   * persisting before its StorageEvent arrives here), while leaving in-memory
+   * quota-fallback edits intact when storage did not change (`latestRaw === lastPersistedRaw`).
+   */
+  const syncLatestStoredBase = (): void => {
+    const latestRaw = readRawStorage()
+    if (latestRaw === undefined || latestRaw === lastPersistedRaw) return
+    current = latestRaw === null ? defaultClone() : parseStoredSettings(latestRaw, current)
+    lastPersistedRaw = latestRaw
+    retainActiveMedia()
+  }
+
+  const commit = (): void => {
+    let persisted = false
+    try {
+      const serialized = JSON.stringify(current)
+      localStorage.setItem(STORAGE_KEY, serialized)
+      lastPersistedRaw = serialized
+      persisted = true
+    } catch (_storageQuota) {
+      // Quota exceeded (e.g. an oversized image): keep the in-memory state so
+      // this session still works; the change just does not survive a reload.
+    }
+    if (persisted) {
+      flushPendingMediaDeletes()
+    }
+    publish()
+  }
+
   // DOM applier: created once, retracts everything on dispose. Storage
   // persistence is best-effort: ask the browser not to evict the IndexedDB
   // media records under storage pressure (unsupported environments skip).
@@ -169,8 +258,12 @@ export function apply(ctx: ClientContext): void {
     // One-shot migration of a legacy inline wallpaper into IndexedDB; the
     // applier shows the inline value until the swap lands.
     migrateLegacyImage(
-      () => current.backgroundImage,
+      () => {
+        syncLatestStoredBase()
+        return current.backgroundImage
+      },
       key => {
+        syncLatestStoredBase()
         current = { ...current, backgroundImage: key }
         commit()
         flushApply()
@@ -190,23 +283,19 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => {
     const onStorage = (event: StorageEvent): void => {
       if (event.key !== null && event.key !== STORAGE_KEY) return
-      current = readStoredSettings()
+      const latestRaw = readRawStorage()
+      if (latestRaw === undefined) return
+      lastPersistedRaw = latestRaw
+      current = latestRaw === null ? defaultClone() : parseStoredSettings(latestRaw, current)
+      retainActiveMedia()
       publish()
     }
     window.addEventListener('storage', onStorage)
     return () => { window.removeEventListener('storage', onStorage) }
   }, 'ui-appearance: storage sync')
 
-  const commit = (): void => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(current))
-    } catch (_storageQuota) {
-      // Quota exceeded (e.g. an oversized image): keep the in-memory state so
-      // this session still works; the change just does not survive a reload.
-    }
-    publish()
-  }
   const set = (field: keyof AppearanceSettings, value: string | number | boolean): void => {
+    syncLatestStoredBase()
     const patch = { ...current }
     // The union key cannot be assigned through the keyed type (mixed string /
     // number / boolean fields intersect to never), so write through an index view.
@@ -228,13 +317,80 @@ export function apply(ctx: ClientContext): void {
     }
     current = patch
     commit()
+    if (field === 'enabled' || field === 'lowPowerMode') {
+      flushApply()
+    }
+  }
+  const applyPatch = (partial: Partial<AppearanceSettings>): void => {
+    if (partial === null || typeof partial !== 'object') return
+    syncLatestStoredBase()
+    const prevImage = current.backgroundImage
+    const prevVideo = current.backgroundVideo
+    const definedPartial: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(partial)) {
+      if (value !== undefined) definedPartial[key] = value
+    }
+    const mergeMode = (base: ModeThemeSettings, incoming: unknown): ModeThemeSettings => {
+      if (incoming === null || typeof incoming !== 'object' || Array.isArray(incoming)) {
+        return { ...base }
+      }
+      const next: ModeThemeSettings = { ...base }
+      for (const [key, value] of Object.entries(incoming)) {
+        if (value !== undefined) {
+          (next as unknown as Record<string, unknown>)[key] = value
+        }
+      }
+      return next
+    }
+    const merged: Record<string, unknown> = {
+      ...current,
+      ...definedPartial,
+      light: definedPartial.light !== undefined ? mergeMode(current.light, definedPartial.light) : { ...current.light },
+      dark: definedPartial.dark !== undefined ? mergeMode(current.dark, definedPartial.dark) : { ...current.dark },
+    }
+    if (
+      'sidebarOpaque' in definedPartial
+      && !('sidebarAlpha' in definedPartial)
+      && typeof definedPartial.sidebarOpaque === 'boolean'
+    ) {
+      const surfaceAlpha = typeof merged.surfaceAlpha === 'number' && Number.isFinite(merged.surfaceAlpha)
+        ? Math.min(1, Math.max(0, merged.surfaceAlpha))
+        : current.surfaceAlpha
+      merged.sidebarAlpha = definedPartial.sidebarOpaque ? 1 : surfaceAlpha
+    }
+    const next = sanitizeSettings(merged, current)
+    if ('backgroundVideo' in definedPartial && next.backgroundVideo !== '') {
+      next.backgroundImage = ''
+      next.imageDark = false
+    } else if ('backgroundImage' in definedPartial) {
+      if (next.backgroundImage !== '') {
+        next.backgroundVideo = ''
+      } else {
+        next.imageDark = false
+      }
+    }
+    if (prevImage !== '' && prevImage !== next.backgroundImage) {
+      queueImageDelete(prevImage)
+    }
+    if (prevVideo !== '' && prevVideo !== next.backgroundVideo) {
+      queueVideoDelete(prevVideo)
+    }
+    current = next
+    commit()
+    flushApply()
   }
   const setModeRole = (mode: ThemeMode, role: AppearanceRole, value: string): void => {
+    syncLatestStoredBase()
     const patch = { ...current }
     patch[mode] = {
       ...patch[mode],
       [role]: value,
       preset: 'custom',
+    }
+    // Clear the legacy top-level mirror when both modes are stock so stale
+    // migrated flat colors do not resurrect after clearing per-mode edits.
+    if (value === '' && patch.light[role] === '' && patch.dark[role] === '') {
+      patch[role] = ''
     }
     // Top-level role fields are a legacy mirror only: dual-mode writes must
     // NOT pollute them, or the untouched mode falls back to this value via
@@ -244,35 +400,41 @@ export function apply(ctx: ClientContext): void {
     commit()
   }
   const setImage = (image: { url: string; imageDark: boolean } | null): void => {
+    syncLatestStoredBase()
     const patch = { ...current }
-    // A replacement supersedes the previous record; drop it so repeated swaps
-    // cannot accumulate orphaned blobs (inline legacy data URLs need no
-    // cleanup — they never entered IndexedDB).
+    // A replacement supersedes the previous record; queue cleanup until settings
+    // persist so storage quota failures cannot leave dangling keys (inline
+    // legacy data URLs need no cleanup — they never entered IndexedDB).
     const old = patch.backgroundImage
-    if (old !== '' && !old.startsWith('data:') && old !== (image?.url ?? '')) {
-      void deleteImage(old)
+    if (old !== '' && old !== (image?.url ?? '')) {
+      queueImageDelete(old)
     }
     patch.backgroundImage = image?.url ?? ''
     patch.imageDark = image?.imageDark ?? false
     // Image and video backgrounds are mutually exclusive.
-    if (image !== null) patch.backgroundVideo = ''
+    if (image !== null) {
+      if (patch.backgroundVideo !== '') queueVideoDelete(patch.backgroundVideo)
+      patch.backgroundVideo = ''
+    }
     current = patch
     commit()
     flushApply()
   }
   const setVideo = (key: string | null): void => {
-    // A replacement supersedes the previous record; drop it now so repeated
-    // swaps cannot accumulate orphaned blobs in IndexedDB.
-    if (key !== null && key !== current.backgroundVideo && current.backgroundVideo !== '') {
-      void deleteVideo(current.backgroundVideo)
+    syncLatestStoredBase()
+    // A replacement or clear supersedes the previous record; queue cleanup
+    // until settings persist so storage quota failures never orphan saved settings.
+    const nextKey = key ?? ''
+    if (current.backgroundVideo !== '' && current.backgroundVideo !== nextKey) {
+      queueVideoDelete(current.backgroundVideo)
     }
     const patch = { ...current }
-    patch.backgroundVideo = key ?? ''
+    patch.backgroundVideo = nextKey
     // Image and video backgrounds are mutually exclusive. Dropping the image
-    // also drops its IndexedDB record (legacy inline data URLs need none).
+    // also queues its IndexedDB record cleanup (inline data URLs need none).
     if (key !== null) {
       const oldImage = patch.backgroundImage
-      if (oldImage !== '' && !oldImage.startsWith('data:')) void deleteImage(oldImage)
+      if (oldImage !== '') queueImageDelete(oldImage)
       patch.backgroundImage = ''
       patch.imageDark = false
     }
@@ -281,6 +443,7 @@ export function apply(ctx: ClientContext): void {
     flushApply()
   }
   const applyModePreset = (mode: ThemeMode, id: string): void => {
+    syncLatestStoredBase()
     const catalog = mode === 'light' ? LIGHT_PRESETS : DARK_PRESETS
     const preset = catalog.find(candidate => candidate.id === id)
       ?? APPEARANCE_PRESETS.find(candidate => candidate.id === id)
@@ -295,12 +458,18 @@ export function apply(ctx: ClientContext): void {
       }
     }
     const patch = { ...current, [mode]: updatedTheme }
+    if (id === 'default') {
+      for (const role of APPEARANCE_ROLES) {
+        if (patch.light[role] === '' && patch.dark[role] === '') patch[role] = ''
+      }
+    }
     patch.preset = id
     current = patch
     commit()
     flushApply()
   }
   const applyModeColors = (mode: ThemeMode, colors: Partial<Record<AppearanceRole, string>>): void => {
+    syncLatestStoredBase()
     const entries = Object.entries(colors).filter(
       (entry): entry is [string, string] =>
         APPEARANCE_ROLES.includes(entry[0] as AppearanceRole) && entry[1] !== undefined && entry[1] !== '',
@@ -315,8 +484,12 @@ export function apply(ctx: ClientContext): void {
     flushApply()
   }
   const resetMode = (mode: ThemeMode): void => {
+    syncLatestStoredBase()
     const defaultMode = mode === 'light' ? DEFAULT_LIGHT_THEME : DEFAULT_DARK_THEME
     const patch = { ...current, [mode]: { ...defaultMode, preset: 'default' } }
+    for (const role of APPEARANCE_ROLES) {
+      if (patch.light[role] === '' && patch.dark[role] === '') patch[role] = ''
+    }
     patch.preset = 'default'
     current = patch
     commit()
@@ -331,19 +504,12 @@ export function apply(ctx: ClientContext): void {
     applyModeColors('dark', colors)
   }
   const resetAll = (): void => {
-    const oldImage = current.backgroundImage
-    if (oldImage !== '' && !oldImage.startsWith('data:')) {
-      void deleteImage(oldImage)
-    }
-    const oldVideo = current.backgroundVideo
-    if (oldVideo !== '') {
-      void deleteVideo(oldVideo)
-    }
+    syncLatestStoredBase()
+    queueImageDelete(current.backgroundImage)
+    queueVideoDelete(current.backgroundVideo)
     current = {
-      ...DEFAULT_SETTINGS,
+      ...defaultClone(),
       preset: 'default',
-      light: { ...DEFAULT_LIGHT_THEME },
-      dark: { ...DEFAULT_DARK_THEME },
     }
     commit()
     flushApply()
@@ -356,18 +522,77 @@ export function apply(ctx: ClientContext): void {
     // Replay a decode failure that landed before the row's store was bound.
     if (videoPlaybackError) actions.setVideoPlaybackError(true)
     return {
-      set, setModeRole, setImage, setVideo,
+      set, applyPatch, setModeRole, setImage, setVideo,
       applyModePreset, applyModeColors, resetMode,
       applyPreset, applyColors, resetAll,
     }
   }
 
-  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
-    name: 'settings.general.item',
-    id: 'appearance-custom',
-    order: 1000,
-    store,
-    locale: SETTINGS_NS,
-    inject: injected,
-  }, AppearanceCustomizerRow))
+  const fallbackTranslate = (key: AppearanceKey): string => zh[key] ?? en[key] ?? key
+  let boundTranslate: ((key: AppearanceKey) => string) | undefined
+  if (typeof ctx.locale.bind === 'function') {
+    try {
+      boundTranslate = ctx.locale.bind(SETTINGS_NS)
+    } catch (error) {
+      console.warn('[dsh-ui-appearance] Failed to bind settings locale namespace:', error)
+    }
+  }
+  const translate = (key: AppearanceKey): string => {
+    if (boundTranslate === undefined) return fallbackTranslate(key)
+    try {
+      const value = boundTranslate(key)
+      return typeof value === 'string' && value.length > 0 ? value : fallbackTranslate(key)
+    } catch (error) {
+      console.warn('[dsh-ui-appearance] Failed to translate settings label:', error)
+      return fallbackTranslate(key)
+    }
+  }
+
+  let fallbackAttempted = false
+  const registerLegacyFallback = (): unknown => {
+    if (fallbackAttempted) return undefined
+    fallbackAttempted = true
+    try {
+      return ctx.slots.inject('settings.general.item', () => {
+        try {
+          return ctx.slots.register({
+            name: 'settings.general.item',
+            id: 'appearance-custom',
+            order: 1000,
+            store,
+            locale: SETTINGS_NS,
+            inject: injected,
+          }, AppearanceCustomizerRow)
+        } catch (error) {
+          console.warn('[dsh-ui-appearance] Failed to register fallback general settings item:', error)
+          return undefined
+        }
+      })
+    } catch (error) {
+      console.warn('[dsh-ui-appearance] Failed to inject fallback general settings item:', error)
+      return undefined
+    }
+  }
+
+  try {
+    ctx.slots.inject('settings.section', () => {
+      try {
+        return ctx.slots.register({
+          name: 'settings.section',
+          id: 'appearance',
+          order: 5,
+          label: () => translate('nav.title'),
+          locale: SETTINGS_NS,
+          store,
+          inject: injected,
+        }, AppearanceCustomizerRow)
+      } catch (error) {
+        console.warn('[dsh-ui-appearance] Failed to register settings section:', error)
+        return registerLegacyFallback()
+      }
+    })
+  } catch (error) {
+    console.warn('[dsh-ui-appearance] Failed to inject settings section:', error)
+    registerLegacyFallback()
+  }
 }

@@ -3,25 +3,59 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type AppearanceSettings } from '../src/appearance-settings.ts'
-import { apply, STORAGE_KEY } from '../src/client/index.ts'
+import { BG_LAYER_ID, STYLE_ID } from '../src/client/applier.ts'
+import { apply, SETTINGS_NS, STORAGE_KEY } from '../src/client/index.ts'
+import * as imageStore from '../src/client/image-store.ts'
 import { createAppearanceRowStore } from '../src/client/settings-store.ts'
 import * as videoStore from '../src/client/video-store.ts'
 import type { AppearanceCustomizerInjected } from '../src/client/AppearanceCustomizerRow.tsx'
 
-/** Minimal cordis client context: runs effects synchronously, captures the row registration. */
-function fakeCtx() {
+const effectDisposers: Array<() => void> = []
+
+/** Minimal cordis client context: runs effects synchronously, captures the section registration. */
+function fakeCtx(overrides?: {
+  bind?: (ns: string) => (key: string) => string
+  inject?: (name: string, factory: () => unknown) => unknown
+  register?: (options: Record<string, unknown>, component: unknown) => unknown
+}) {
+  let injectName: string | undefined
   let registerOptions: Record<string, unknown> | undefined
+  const injectCalls: string[] = []
+  const registerCalls: Array<Record<string, unknown>> = []
   const overrideTokens = vi.fn(() => vi.fn())
   const ctx = {
-    effect: (fn: () => void) => { fn() },
-    locale: { register: () => () => {} },
+    effect: (fn: () => unknown) => {
+      const cleanup = fn()
+      if (typeof cleanup === 'function') effectDisposers.push(cleanup as () => void)
+    },
+    locale: {
+      register: () => () => {},
+      ...(overrides?.bind !== undefined ? { bind: overrides.bind } : {}),
+    },
     slots: {
-      inject: (_name: string, factory: () => unknown) => { factory() },
-      register: (options: Record<string, unknown>, _component: unknown) => { registerOptions = options },
+      inject: (name: string, factory: () => unknown) => {
+        injectName = name
+        injectCalls.push(name)
+        if (overrides?.inject) return overrides.inject(name, factory)
+        return factory()
+      },
+      register: (options: Record<string, unknown>, component: unknown) => {
+        registerOptions = options
+        registerCalls.push(options)
+        if (overrides?.register) return overrides.register(options, component)
+        return undefined
+      },
     },
     theme: { overrideTokens },
   }
-  return { ctx: ctx as unknown as Parameters<typeof apply>[0], registerOptions: () => registerOptions, overrideTokens }
+  return {
+    ctx: ctx as unknown as Parameters<typeof apply>[0],
+    injectName: () => injectName,
+    registerOptions: () => registerOptions,
+    injectCalls,
+    registerCalls,
+    overrideTokens,
+  }
 }
 
 function mount() {
@@ -46,6 +80,11 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  while (effectDisposers.length > 0) {
+    effectDisposers.pop()!()
+  }
+  document.head.querySelectorAll(`#${STYLE_ID}`).forEach(node => { node.remove() })
+  document.body.querySelectorAll(`#${BG_LAYER_ID}`).forEach(node => { node.remove() })
   vi.restoreAllMocks()
 })
 
@@ -185,7 +224,7 @@ describe('apply write path (localStorage)', () => {
     del.mockClear()
     face.setVideo(null)
     expect(storedSettings()?.backgroundVideo).toBe('')
-    expect(del).not.toHaveBeenCalled()
+    expect(del).toHaveBeenCalledWith('key-b')
   })
 
   it('setting sidebarAlpha keeps sidebarOpaque in sync and preserves intermediate values', () => {
@@ -201,5 +240,524 @@ describe('apply write path (localStorage)', () => {
     expect(storedSettings()?.sidebarOpaque).toBe(true)
     expect(store.getSnapshot().settings.sidebarAlpha).toBe(1)
     expect(store.getSnapshot().settings.sidebarOpaque).toBe(true)
+  })
+
+  it('registers into settings.section with id appearance, order 5, and localized label without double-registering fallback', () => {
+    const boundCtx = fakeCtx({
+      bind: (ns: string) => (key: string) => `${ns}:${key}`,
+    })
+    apply(boundCtx.ctx)
+    expect(boundCtx.injectCalls).toEqual(['settings.section'])
+    expect(boundCtx.registerCalls).toHaveLength(1)
+    const boundOpts = boundCtx.registerOptions()
+    expect(boundOpts).toBeDefined()
+    expect(boundOpts?.name).toBe('settings.section')
+    expect(boundOpts?.id).toBe('appearance')
+    expect(boundOpts?.order).toBe(5)
+    expect((boundOpts!.label as () => string)()).toBe('settings.appearance:nav.title')
+
+    const defaultLabelCtx = fakeCtx()
+    apply(defaultLabelCtx.ctx)
+    const defaultLabelOpts = defaultLabelCtx.registerOptions()
+    expect((defaultLabelOpts!.label as () => string)()).toBe('外观定制')
+
+    // Lazy host: slots.inject stores the factory without calling it synchronously.
+    let storedFactory: (() => unknown) | undefined
+    const lazyCtx = fakeCtx({
+      inject: (_name, factory) => {
+        storedFactory = factory
+        return undefined
+      },
+    })
+    apply(lazyCtx.ctx)
+    expect(lazyCtx.injectCalls).toEqual(['settings.section'])
+    expect(lazyCtx.registerCalls).toHaveLength(0)
+    expect(storedFactory).toBeDefined()
+    storedFactory!()
+    expect(lazyCtx.injectCalls).toEqual(['settings.section'])
+    expect(lazyCtx.registerCalls).toHaveLength(1)
+    expect(lazyCtx.registerOptions()?.name).toBe('settings.section')
+  })
+
+  it('falls back once to settings.general.item when settings.section inject or register throws', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    // 1. settings.section inject throws synchronously
+    const injectSectionFail = fakeCtx({
+      inject: (name, factory) => {
+        if (name === 'settings.section') throw new Error('unknown slot: settings.section')
+        return factory()
+      },
+    })
+    expect(() => apply(injectSectionFail.ctx)).not.toThrow()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(injectSectionFail.injectCalls).toEqual(['settings.section', 'settings.general.item'])
+    expect(injectSectionFail.registerCalls).toHaveLength(1)
+    expect(injectSectionFail.registerOptions()).toMatchObject({
+      name: 'settings.general.item',
+      id: 'appearance-custom',
+      order: 1000,
+      locale: SETTINGS_NS,
+    })
+
+    // 2. settings.section register throws synchronously
+    warn.mockClear()
+    const registerSectionFail = fakeCtx({
+      register: (options) => {
+        if (options.name === 'settings.section') throw new Error('unsupported section register')
+        return undefined
+      },
+    })
+    expect(() => apply(registerSectionFail.ctx)).not.toThrow()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(registerSectionFail.injectCalls).toEqual(['settings.section', 'settings.general.item'])
+    expect(registerSectionFail.registerCalls.map(c => c.name)).toEqual(['settings.section', 'settings.general.item'])
+    expect(registerSectionFail.registerOptions()).toMatchObject({
+      name: 'settings.general.item',
+      id: 'appearance-custom',
+      order: 1000,
+      locale: SETTINGS_NS,
+    })
+
+    // 3. Lazy settings.section inject throws later when factory runs
+    warn.mockClear()
+    let lazyFactory: (() => unknown) | undefined
+    const lazyFailCtx = fakeCtx({
+      inject: (name, factory) => {
+        if (name === 'settings.section') {
+          lazyFactory = factory
+          return undefined
+        }
+        return factory()
+      },
+      register: (options) => {
+        if (options.name === 'settings.section') throw new Error('lazy register boom')
+        return undefined
+      },
+    })
+    apply(lazyFailCtx.ctx)
+    expect(lazyFailCtx.registerCalls).toHaveLength(0)
+    expect(warn).not.toHaveBeenCalled()
+    lazyFactory!()
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(lazyFailCtx.injectCalls).toEqual(['settings.section', 'settings.general.item'])
+    expect(lazyFailCtx.registerOptions()).toMatchObject({
+      name: 'settings.general.item',
+      id: 'appearance-custom',
+      order: 1000,
+    })
+  })
+
+  it('survives when both settings.section and settings.general.item fail and still runs overrideTokens', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, preset: 'midnight', dark: { ...DEFAULT_SETTINGS.dark, accent: '#7c9cff', preset: 'midnight' } }))
+    const injectFailCtx = fakeCtx({
+      inject: () => { throw new Error('inject boom') },
+    })
+    expect(() => apply(injectFailCtx.ctx)).not.toThrow()
+    expect(warn).toHaveBeenCalledTimes(2)
+    expect(injectFailCtx.injectCalls).toEqual(['settings.section', 'settings.general.item'])
+    expect(injectFailCtx.overrideTokens).toHaveBeenCalled()
+
+    warn.mockClear()
+    const registerFailCtx = fakeCtx({
+      register: () => { throw new Error('register boom') },
+    })
+    expect(() => apply(registerFailCtx.ctx)).not.toThrow()
+    expect(warn).toHaveBeenCalledTimes(2)
+    expect(registerFailCtx.registerCalls.map(c => c.name)).toEqual(['settings.section', 'settings.general.item'])
+    expect(registerFailCtx.overrideTokens).toHaveBeenCalled()
+  })
+
+  it('applyPatch merges valid fields in one write, syncs sidebarOpaque, and rejects invalid values', () => {
+    const { store, face } = mount()
+    const setItem = vi.spyOn(Storage.prototype, 'setItem')
+
+    face.applyPatch!({
+      sidebarAlpha: 0.4,
+      lowPowerMode: 'on',
+      backgroundOpacity: 5,
+      surfaceAlpha: 'bad' as unknown as number,
+    })
+
+    expect(setItem).toHaveBeenCalledTimes(1)
+    const snap = store.getSnapshot().settings
+    expect(snap.sidebarAlpha).toBe(0.4)
+    expect(snap.sidebarOpaque).toBe(false)
+    expect(snap.lowPowerMode).toBe('on')
+    expect(snap.backgroundOpacity).toBe(1)
+    expect(snap.surfaceAlpha).toBe(1)
+    expect(storedSettings()?.sidebarOpaque).toBe(false)
+  })
+
+  it('preserves cross-tab localStorage edits written before StorageEvent arrives across set and applyPatch', () => {
+    const { store, face } = mount()
+    face.set('accent', '#4176e6')
+
+    // Another tab writes to localStorage directly before this tab receives the StorageEvent.
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      ...DEFAULT_SETTINGS,
+      enabled: false,
+      accent: '#ff0000',
+    }))
+
+    face.set('backgroundOpacity', 0.5)
+    expect(storedSettings()?.enabled).toBe(false)
+    expect(storedSettings()?.accent).toBe('#ff0000')
+    expect(storedSettings()?.backgroundOpacity).toBe(0.5)
+    expect(store.getSnapshot().settings.enabled).toBe(false)
+    expect(store.getSnapshot().settings.accent).toBe('#ff0000')
+
+    // Another pre-event write before applyPatch
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      ...DEFAULT_SETTINGS,
+      enabled: false,
+      accent: '#00aa88',
+      backgroundOpacity: 0.5,
+    }))
+
+    face.applyPatch!({ surfaceAlpha: 0.7 })
+    expect(storedSettings()?.enabled).toBe(false)
+    expect(storedSettings()?.accent).toBe('#00aa88')
+    expect(storedSettings()?.backgroundOpacity).toBe(0.5)
+    expect(storedSettings()?.surfaceAlpha).toBe(0.7)
+    expect(store.getSnapshot().settings.enabled).toBe(false)
+    expect(store.getSnapshot().settings.accent).toBe('#00aa88')
+  })
+
+  it('preserves enabled and lowPowerMode when an older client omits them on StorageEvent and pre-event merge', () => {
+    const { store, face } = mount()
+    face.set('enabled', false)
+    face.set('lowPowerMode', 'on')
+
+    // 1. StorageEvent from an older plugin version missing `enabled` and `lowPowerMode`
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ accent: '#123456' }))
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+
+    expect(store.getSnapshot().settings.accent).toBe('#123456')
+    expect(store.getSnapshot().settings.enabled).toBe(false)
+    expect(store.getSnapshot().settings.lowPowerMode).toBe('on')
+
+    // 2. Pre-event write from an older client merged on local set() / applyPatch()
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ accent: '#abcdef' }))
+    face.set('backgroundOpacity', 0.4)
+    expect(storedSettings()?.accent).toBe('#abcdef')
+    expect(storedSettings()?.enabled).toBe(false)
+    expect(storedSettings()?.lowPowerMode).toBe('on')
+    expect(storedSettings()?.backgroundOpacity).toBe(0.4)
+
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ accent: '#654321' }))
+    face.applyPatch!({ glassBlur: 6 })
+    expect(storedSettings()?.accent).toBe('#654321')
+    expect(storedSettings()?.enabled).toBe(false)
+    expect(storedSettings()?.lowPowerMode).toBe('on')
+    expect(storedSettings()?.glassBlur).toBe(6)
+  })
+
+  it('keeps prior quota-fallback in-memory edits across consecutive mutators when localStorage did not change', () => {
+    const { store, face } = mount()
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError') })
+    face.set('accent', '#4176e6')
+    face.set('backgroundOpacity', 0.35)
+    expect(store.getSnapshot().settings.accent).toBe('#4176e6')
+    expect(store.getSnapshot().settings.backgroundOpacity).toBe(0.35)
+  })
+
+  it('enforces media mutual exclusion and cleans up superseded blobs in applyPatch and setImage', () => {
+    const { store, face } = mount()
+    const delImage = vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
+    const delVideo = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+
+    // 1. Start with an image, then applyPatch a video: clears image + imageDark and deletes old image
+    face.setImage({ url: 'img-1', imageDark: true })
+    face.applyPatch!({ backgroundVideo: 'vid-1' })
+    expect(delImage).toHaveBeenCalledWith('img-1')
+    expect(store.getSnapshot().settings.backgroundVideo).toBe('vid-1')
+    expect(store.getSnapshot().settings.backgroundImage).toBe('')
+    expect(store.getSnapshot().settings.imageDark).toBe(false)
+
+    // 2. applyPatch an image over active video: clears video and deletes old video
+    delImage.mockClear()
+    delVideo.mockClear()
+    face.applyPatch!({ backgroundImage: 'img-2', imageDark: true })
+    expect(delVideo).toHaveBeenCalledWith('vid-1')
+    expect(store.getSnapshot().settings.backgroundImage).toBe('img-2')
+    expect(store.getSnapshot().settings.imageDark).toBe(true)
+    expect(store.getSnapshot().settings.backgroundVideo).toBe('')
+
+    // 3. applyPatch providing both image and video prefers video and cleans up only the superseded persisted image
+    delImage.mockClear()
+    delVideo.mockClear()
+    face.applyPatch!({ backgroundImage: 'img-both', backgroundVideo: 'vid-both', imageDark: true })
+    expect(delImage).toHaveBeenCalledWith('img-2')
+    expect(delImage).not.toHaveBeenCalledWith('img-both')
+    expect(store.getSnapshot().settings.backgroundVideo).toBe('vid-both')
+    expect(store.getSnapshot().settings.backgroundImage).toBe('')
+    expect(store.getSnapshot().settings.imageDark).toBe(false)
+
+    // 4. setImage over active video deletes superseded video and clears backgroundVideo
+    delImage.mockClear()
+    delVideo.mockClear()
+    face.setImage({ url: 'img-3', imageDark: false })
+    expect(delVideo).toHaveBeenCalledWith('vid-both')
+    expect(store.getSnapshot().settings.backgroundImage).toBe('img-3')
+    expect(store.getSnapshot().settings.backgroundVideo).toBe('')
+  })
+
+  it('set flushes immediately for enabled and lowPowerMode toggles and synchronously retracts/restores overrides and DOM', () => {
+    const { store, face, overrideTokens } = mount()
+    face.applyPreset('midnight')
+    overrideTokens.mockClear()
+
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 42)
+    const cancelRaf = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+
+    face.set('lowPowerMode', 'on')
+    expect(store.getSnapshot().settings.lowPowerMode).toBe('on')
+    expect(storedSettings()?.lowPowerMode).toBe('on')
+    expect(cancelRaf).toHaveBeenCalledWith(42)
+    expect(overrideTokens).toHaveBeenCalledTimes(1)
+    const removeOverrideOn = overrideTokens.mock.results[0]!.value as ReturnType<typeof vi.fn>
+    expect(document.getElementById(STYLE_ID)).not.toBeNull()
+    expect(document.getElementById(BG_LAYER_ID)).not.toBeNull()
+
+    raf.mockClear()
+    cancelRaf.mockClear()
+    overrideTokens.mockClear()
+    face.set('enabled', false)
+    expect(store.getSnapshot().settings.enabled).toBe(false)
+    expect(storedSettings()?.enabled).toBe(false)
+    expect(cancelRaf).toHaveBeenCalledWith(42)
+    expect(removeOverrideOn).toHaveBeenCalledTimes(1)
+    expect(overrideTokens).not.toHaveBeenCalled()
+    expect(document.getElementById(STYLE_ID)).toBeNull()
+    expect(document.getElementById(BG_LAYER_ID)).toBeNull()
+
+    face.set('enabled', true)
+    expect(store.getSnapshot().settings.enabled).toBe(true)
+    expect(storedSettings()?.enabled).toBe(true)
+    expect(overrideTokens).toHaveBeenCalledTimes(1)
+    const removeOverrideRestored = overrideTokens.mock.results[0]!.value as ReturnType<typeof vi.fn>
+    expect(removeOverrideRestored).not.toBe(removeOverrideOn)
+    expect(removeOverrideRestored).not.toHaveBeenCalled()
+    expect(document.getElementById(STYLE_ID)).not.toBeNull()
+    expect(document.getElementById(BG_LAYER_ID)).not.toBeNull()
+  })
+
+  it('falls back to built-in strings when ctx.locale.bind or the bound translator throws', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    // 1. ctx.locale.bind throws
+    const bindThrowCtx = fakeCtx({
+      bind: () => {
+        throw new Error('locale bind unavailable')
+      },
+    })
+    expect(() => apply(bindThrowCtx.ctx)).not.toThrow()
+    const bindThrowOpts = bindThrowCtx.registerOptions()
+    expect(bindThrowOpts).toBeDefined()
+    expect(['外观定制', 'Appearance']).toContain((bindThrowOpts!.label as () => string)())
+
+    // 2. Bound translator function throws at call time
+    const translateThrowCtx = fakeCtx({
+      bind: () => () => {
+        throw new Error('translation lookup failed')
+      },
+    })
+    expect(() => apply(translateThrowCtx.ctx)).not.toThrow()
+    const translateThrowOpts = translateThrowCtx.registerOptions()
+    expect(translateThrowOpts).toBeDefined()
+    expect(['外观定制', 'Appearance']).toContain((translateThrowOpts!.label as () => string)())
+    expect(warn).toHaveBeenCalledTimes(2)
+  })
+
+  it('applyPatch ignores undefined properties and clears imageDark when backgroundImage is cleared', () => {
+    const { store, face } = mount()
+    face.setImage({ url: 'data:image/png;base64,AAAA', imageDark: true })
+    face.set('glassBlur', 10)
+    expect(storedSettings()?.imageDark).toBe(true)
+
+    face.applyPatch!({
+      backgroundImage: '',
+      glassBlur: undefined,
+      dark: undefined,
+    } as unknown as Parameters<NonNullable<typeof face.applyPatch>>[0])
+
+    const snap = store.getSnapshot().settings
+    expect(snap.backgroundImage).toBe('')
+    expect(snap.imageDark).toBe(false)
+    expect(snap.glassBlur).toBe(10)
+    expect(storedSettings()?.imageDark).toBe(false)
+    expect(storedSettings()?.glassBlur).toBe(10)
+  })
+
+  it('clears stale top-level role mirrors when resetMode, setModeRole, or applyModePreset leaves both modes empty', () => {
+    // 1. Seed storage with a stale top-level role mirror alongside dark.background
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        ...DEFAULT_SETTINGS,
+        background: '#112233',
+        accent: '#445566',
+        light: { ...DEFAULT_SETTINGS.light, background: '', accent: '' },
+        dark: { ...DEFAULT_SETTINGS.dark, background: '#112233', accent: '#445566', preset: 'custom' },
+      }),
+    )
+    const { store, face } = mount()
+
+    // resetMode('dark') clears dark.background and must also clear stale top-level mirror
+    face.resetMode!('dark')
+    expect(store.getSnapshot().settings.background).toBe('')
+    expect(store.getSnapshot().settings.accent).toBe('')
+    expect(storedSettings()?.background).toBe('')
+    expect(storedSettings()?.accent).toBe('')
+
+    // 2. setModeRole clearing the only remaining mode role clears the top-level mirror too
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        ...DEFAULT_SETTINGS,
+        background: '#123456',
+        light: { ...DEFAULT_SETTINGS.light, background: '' },
+        dark: { ...DEFAULT_SETTINGS.dark, background: '#123456', preset: 'custom' },
+      }),
+    )
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+    face.setModeRole!('dark', 'background', '')
+    expect(store.getSnapshot().settings.background).toBe('')
+    expect(storedSettings()?.background).toBe('')
+
+    // 3. applyModePreset(mode, 'default') also clears stale top-level mirrors when both modes become empty
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        ...DEFAULT_SETTINGS,
+        panel: '#223344',
+        light: { ...DEFAULT_SETTINGS.light, panel: '' },
+        dark: { ...DEFAULT_SETTINGS.dark, panel: '#223344', preset: 'custom' },
+      }),
+    )
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+    face.applyModePreset!('dark', 'default')
+    expect(store.getSnapshot().settings.panel).toBe('')
+    expect(storedSettings()?.panel).toBe('')
+  })
+
+  it('defers deleting superseded media until localStorage persistence succeeds', () => {
+    const delImage = vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
+    const delVideo = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+
+    // 1. setImage replacing video + old image under quota error must keep old blobs until next persist succeeds
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: 'img-1', backgroundVideo: 'vid-1' }),
+    )
+    const { face } = mount()
+    const setItemSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+
+    face.setImage({ url: 'img-2', imageDark: true })
+    expect(delImage).not.toHaveBeenCalled()
+    expect(delVideo).not.toHaveBeenCalled()
+
+    setItemSpy.mockRestore()
+    face.set('glassBlur', 6)
+    expect(delImage).toHaveBeenCalledWith('img-1')
+    expect(delVideo).toHaveBeenCalledWith('vid-1')
+    delImage.mockClear()
+    delVideo.mockClear()
+
+    // 2. setVideo replacing image + old video under quota error
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: 'img-3', backgroundVideo: 'vid-2' }),
+    )
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    face.setVideo('vid-3')
+    expect(delImage).not.toHaveBeenCalled()
+    expect(delVideo).not.toHaveBeenCalled()
+
+    vi.restoreAllMocks()
+    vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
+    const delVideo2 = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+    const delImage2 = vi.mocked(imageStore.deleteImage)
+    face.set('glassBlur', 8)
+    expect(delImage2).toHaveBeenCalledWith('img-3')
+    expect(delVideo2).toHaveBeenCalledWith('vid-2')
+    delImage2.mockClear()
+    delVideo2.mockClear()
+
+    // 3. setVideo(null) under quota error defers delete until next commit succeeds
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: '', backgroundVideo: 'vid-clear-1' }),
+    )
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+    const clearQuotaSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    face.setVideo(null)
+    expect(delVideo2).not.toHaveBeenCalled()
+    clearQuotaSpy.mockRestore()
+    face.set('glassBlur', 9)
+    expect(delVideo2).toHaveBeenCalledWith('vid-clear-1')
+    delVideo2.mockClear()
+
+    // 4. applyPatch (including unowned incoming backgroundImage) and resetAll defer deletes until persist succeeds
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: 'img-4', backgroundVideo: 'vid-4' }),
+    )
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+    const quotaSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    face.applyPatch!({ backgroundImage: 'img-unowned', backgroundVideo: 'vid-new' })
+    expect(delImage2).not.toHaveBeenCalled()
+    expect(delVideo2).not.toHaveBeenCalled()
+
+    face.resetAll()
+    expect(delImage2).not.toHaveBeenCalled()
+    expect(delVideo2).not.toHaveBeenCalled()
+
+    quotaSpy.mockRestore()
+    face.set('surfaceAlpha', 0.9)
+    expect(delImage2).toHaveBeenCalledWith('img-4')
+    expect(delImage2).not.toHaveBeenCalledWith('img-unowned')
+    expect(delVideo2).toHaveBeenCalledWith('vid-4')
+    expect(delVideo2).toHaveBeenCalledWith('vid-new')
+  })
+
+  it('retains a queued media key if restored by another tab before persistence succeeds', () => {
+    const delImage = vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
+    const delVideo = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: 'img-keep', backgroundVideo: '' }),
+    )
+    const { face } = mount()
+    const quotaSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    face.setImage({ url: 'img-temp', imageDark: false })
+    expect(delImage).not.toHaveBeenCalled()
+
+    // Another tab writes storage restoring img-keep (and dropping img-temp)
+    quotaSpy.mockRestore()
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: 'img-keep', backgroundVideo: '' }),
+    )
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+
+    face.set('glassBlur', 4)
+    expect(delImage).not.toHaveBeenCalledWith('img-keep')
+    expect(delVideo).not.toHaveBeenCalled()
   })
 })

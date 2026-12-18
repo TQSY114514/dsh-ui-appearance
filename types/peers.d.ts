@@ -34,6 +34,7 @@ declare module '@deepseek-ai/dsh-client-runtime/client' {
     effect(fn: () => void | (() => void), reason: string): void
     locale: {
       register(namespace: string, dictionaries: Record<string, unknown>): void
+      bind?: (namespace: string) => (key: string) => string
     }
     theme: {
       overrideTokens(

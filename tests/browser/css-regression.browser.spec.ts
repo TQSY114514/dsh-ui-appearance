@@ -356,6 +356,7 @@ async function readStyles(page: Page, selector: string, pseudo?: string) {
         visibility: cs.visibility,
         pointerEvents: cs.pointerEvents,
         backdropFilter: cs.backdropFilter,
+        filter: cs.filter,
       }
     },
     { sel: selector, ps: pseudo },
@@ -766,5 +767,154 @@ describe('Chromium CSS & contrast regressions', () => {
     expect(stockThumb).toEqual({ r: 255, g: 255, b: 255, a: 1 })
     expect(parseRgba(stockDone.color)).toEqual({ r: 255, g: 255, b: 255, a: 1 })
     expect(parseRgba(stockDone.backgroundColor)).toEqual({ r: 15, g: 17, b: 21, a: 1 })
+  })
+
+  it('12. enabled: false restores stock computed styles and removes #dsw-appearance-bg/backdrop-filter, and re-enabling restores them', async () => {
+    const customSettings = full({
+      enabled: true,
+      backgroundImage: 'data:image/webp;base64,AAAA',
+      backgroundBlur: 12,
+      glassBlur: 10,
+      surfaceAlpha: 0.5,
+      modalAlpha: 0.8,
+      dark: { ...DEFAULT_DARK_THEME, accent: '#f5e050', panel: '#182030' },
+    })
+    await renderFixture(page, applierBundleCode, customSettings, 'dark')
+
+    // 1. Verify custom theme, wallpaper blur, and frosted glass are active
+    expect(parseRgba((await readStyles(page, '.global_primary')).backgroundColor)).toEqual({ r: 245, g: 224, b: 80, a: 1 })
+    expect((await readStyles(page, '[role="dialog"]')).backdropFilter).toContain('blur(10px)')
+    expect((await readStyles(page, '[data-composer-card]', '::before')).backdropFilter).toContain('blur(10px)')
+    expect((await readStyles(page, `#${BG_LAYER_ID}`, '::before')).filter).toBe('blur(12px)')
+
+    // 2. Flip enabled -> false: plugin DOM nodes are removed and stock dark host styles return
+    await page.evaluate((disabledSettings) => {
+      const win = window as unknown as TestWindow
+      win.__activeApplier__?.apply(disabledSettings)
+    }, { ...customSettings, enabled: false })
+    await page.evaluate(() => new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()) }))
+
+    const disabledDom = await page.evaluate(
+      ({ styleId, bgId, hostOverridesId }) => ({
+        hasStyle: document.getElementById(styleId) !== null,
+        hasBg: document.getElementById(bgId) !== null,
+        hasHostOverrides: document.getElementById(hostOverridesId) !== null,
+      }),
+      { styleId: STYLE_ID, bgId: BG_LAYER_ID, hostOverridesId: HOST_OVERRIDES_STYLE_ID },
+    )
+    expect(disabledDom).toEqual({ hasStyle: false, hasBg: false, hasHostOverrides: false })
+
+    const stockPrimary = await readStyles(page, '.global_primary')
+    const stockCard = await readStyles(page, '[data-composer-card]')
+    const stockCardBefore = await readStyles(page, '[data-composer-card]', '::before')
+    const stockSidebarBefore = await readStyles(page, '.shell_sidebarCol', '::before')
+    const stockDialog = await readStyles(page, '[role="dialog"]')
+    expect(parseRgba(stockPrimary.backgroundColor)).toEqual({ r: 249, g: 250, b: 251, a: 1 })
+    expect(parseRgba(stockPrimary.color)).toEqual({ r: 15, g: 17, b: 21, a: 1 })
+    expect(parseRgba(stockCard.backgroundColor)).toEqual({ r: 44, g: 44, b: 46, a: 1 })
+    expect(stockCardBefore.backdropFilter).toBe('none')
+    expect(stockSidebarBefore.backdropFilter).toBe('none')
+    expect(stockDialog.backdropFilter).toBe('none')
+    expect(parseRgba(stockDialog.backgroundColor)).toEqual({ r: 44, g: 44, b: 46, a: 1 })
+
+    // 3. Flip enabled -> true: custom colors, wallpaper blur, and frosted glass are cleanly restored
+    await page.evaluate((reenabledSettings) => {
+      const win = window as unknown as TestWindow
+      win.__activeApplier__?.apply(reenabledSettings)
+    }, customSettings)
+    await page.evaluate(() => new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()) }))
+
+    const reenabledDom = await page.evaluate(
+      ({ styleId, bgId, hostOverridesId }) => ({
+        hasStyle: document.getElementById(styleId) !== null,
+        hasBg: document.getElementById(bgId) !== null,
+        hasHostOverrides: document.getElementById(hostOverridesId) !== null,
+      }),
+      { styleId: STYLE_ID, bgId: BG_LAYER_ID, hostOverridesId: HOST_OVERRIDES_STYLE_ID },
+    )
+    expect(reenabledDom).toEqual({ hasStyle: true, hasBg: true, hasHostOverrides: true })
+    expect(parseRgba((await readStyles(page, '.global_primary')).backgroundColor)).toEqual({ r: 245, g: 224, b: 80, a: 1 })
+    expect((await readStyles(page, '[role="dialog"]')).backdropFilter).toContain('blur(10px)')
+    expect((await readStyles(page, '[data-composer-card]', '::before')).backdropFilter).toContain('blur(10px)')
+    expect((await readStyles(page, `#${BG_LAYER_ID}`, '::before')).filter).toBe('blur(12px)')
+  })
+
+  it('13. lowPowerMode: "on" sets backdrop-filter: none and filter: blur(0px) while preserving custom panel colors and opacity', async () => {
+    await renderFixture(
+      page,
+      applierBundleCode,
+      full({
+        lowPowerMode: 'on',
+        backgroundImage: 'data:image/webp;base64,AAAA',
+        backgroundOpacity: 0.65,
+        backgroundBlur: 16,
+        glassBlur: 14,
+        surfaceAlpha: 0.5,
+        modalAlpha: 0.75,
+        dark: { ...DEFAULT_DARK_THEME, panel: '#182030', accent: '#f5e050' },
+      }),
+      'dark',
+    )
+
+    const sidebarBefore = await readStyles(page, '.shell_sidebarCol', '::before')
+    const composerBefore = await readStyles(page, '[data-composer-card]', '::before')
+    const modal = await readStyles(page, '[role="dialog"]')
+    const bgBefore = await readStyles(page, `#${BG_LAYER_ID}`, '::before')
+    const primary = await readStyles(page, '.global_primary')
+    const bubble = await readStyles(page, '.chat_bubble')
+
+    expect(sidebarBefore.backdropFilter).toBe('none')
+    expect(composerBefore.backdropFilter).toBe('none')
+    expect(modal.backdropFilter).toBe('none')
+    expect(bgBefore.filter).toBe('blur(0px)')
+    expect(bgBefore.opacity).toBe('0.65')
+    expect(parseRgba(primary.backgroundColor)).toEqual({ r: 245, g: 224, b: 80, a: 1 })
+    expect(parseRgba(bubble.backgroundColor)).toEqual({ r: 24, g: 32, b: 48, a: 0.5 })
+    const modalBg = parseRgba(modal.backgroundColor)
+    expect(modalBg.a).toBe(0.75)
+    expect(modalBg.b).toBeGreaterThan(modalBg.r)
+  })
+
+  it('14. --dsw-appearance-brand-on-ink preserves >= 4.5 contrast over --dsw-alias-brand-primary when text is customized without accent', async () => {
+    const assertBrandOnInkContrast = async (containerSelector: string): Promise<void> => {
+      const { fgCss, bgCss } = await page.evaluate((sel) => {
+        const container = document.querySelector(sel)
+        if (!container) throw new Error(`Missing container: ${sel}`)
+        const probe = document.createElement('span')
+        probe.style.color =
+          'var(--dsw-appearance-brand-on-ink, var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1)))'
+        probe.style.backgroundColor = 'var(--dsw-alias-brand-primary)'
+        container.append(probe)
+        try {
+          const cs = window.getComputedStyle(probe)
+          return { fgCss: cs.color, bgCss: cs.backgroundColor }
+        } finally {
+          probe.remove()
+        }
+      }, containerSelector)
+      const fg = parseRgba(fgCss)
+      const bg = parseRgba(bgCss)
+      expect(fg.a).toBe(1)
+      expect(bg.a).toBe(1)
+      expect(contrastRatio(toHex(fg), toHex(bg))).toBeGreaterThanOrEqual(4.5)
+    }
+
+    await renderFixture(
+      page,
+      applierBundleCode,
+      full({ light: { ...DEFAULT_SETTINGS.light, text: '#f5f5f5' } }),
+      'light',
+    )
+    await assertBrandOnInkContrast('body')
+    await assertBrandOnInkContrast('[role="dialog"]')
+
+    await renderFixture(
+      page,
+      applierBundleCode,
+      full({ dark: { ...DEFAULT_DARK_THEME, text: '#111827' } }),
+      'dark',
+    )
+    await assertBrandOnInkContrast('body')
+    await assertBrandOnInkContrast('[role="dialog"]')
   })
 })

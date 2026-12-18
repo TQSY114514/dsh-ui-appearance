@@ -186,4 +186,55 @@ describe('sanitizeSettings', () => {
     expect(legacyCustomOtherRole.accent).toBe('')
     expect(legacyCustomOtherRole.dark.panel).toBe('#203040')
   })
+
+  it('defaults enabled to true and lowPowerMode to auto, and validates persisted values', () => {
+    expect(DEFAULT_SETTINGS.enabled).toBe(true)
+    expect(DEFAULT_SETTINGS.lowPowerMode).toBe('auto')
+
+    expect(sanitizeSettings({ enabled: false }).enabled).toBe(false)
+    expect(sanitizeSettings({ enabled: 0 }).enabled).toBe(false)
+    expect(sanitizeSettings({ enabled: 1 }).enabled).toBe(true)
+    expect(sanitizeSettings({ enabled: 'invalid' }).enabled).toBe(true)
+    expect(sanitizeSettings({}).enabled).toBe(true)
+
+    expect(sanitizeSettings({ lowPowerMode: 'auto' }).lowPowerMode).toBe('auto')
+    expect(sanitizeSettings({ lowPowerMode: 'on' }).lowPowerMode).toBe('on')
+    expect(sanitizeSettings({ lowPowerMode: 'off' }).lowPowerMode).toBe('off')
+    expect(sanitizeSettings({ lowPowerMode: 'extreme' }).lowPowerMode).toBe('auto')
+    expect(sanitizeSettings({ lowPowerMode: 123 }).lowPowerMode).toBe('auto')
+  })
+
+  it('preserves fallback.enabled and fallback.lowPowerMode only when omitted on a valid object', () => {
+    // Omitted keys in an older-client write preserve fallback values
+    const fromOlder = sanitizeSettings(
+      { accent: '#123456' },
+      { enabled: false, lowPowerMode: 'on' },
+    )
+    expect(fromOlder.accent).toBe('#123456')
+    expect(fromOlder.enabled).toBe(false)
+    expect(fromOlder.lowPowerMode).toBe('on')
+
+    // Explicit valid values override fallback
+    const explicitValid = sanitizeSettings(
+      { enabled: true, lowPowerMode: 'off' },
+      { enabled: false, lowPowerMode: 'on' },
+    )
+    expect(explicitValid.enabled).toBe(true)
+    expect(explicitValid.lowPowerMode).toBe('off')
+
+    // Explicit invalid values reset to schema defaults instead of using fallback
+    const explicitInvalid = sanitizeSettings(
+      { enabled: 'nope', lowPowerMode: 'extreme' },
+      { enabled: false, lowPowerMode: 'on' },
+    )
+    expect(explicitInvalid.enabled).toBe(true)
+    expect(explicitInvalid.lowPowerMode).toBe('auto')
+
+    // Non-object inputs ignore fallback and return defaults
+    for (const nonObj of [null, undefined, 'bad', 42, [], false]) {
+      const result = sanitizeSettings(nonObj, { enabled: false, lowPowerMode: 'on' })
+      expect(result.enabled).toBe(true)
+      expect(result.lowPowerMode).toBe('auto')
+    }
+  })
 })
