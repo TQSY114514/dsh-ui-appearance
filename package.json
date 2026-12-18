@@ -157,7 +157,7 @@
   "pnpm": {
     "overrides": {
       "source-map-js": ">=1.2.2",
-      "vite": "^8.2.4",
+      "vite": "^8.3.7",
       "@vitest/mocker": "^4.1.12"
     }
   }
