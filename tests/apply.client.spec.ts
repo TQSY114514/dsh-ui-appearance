@@ -901,4 +901,39 @@ describe('apply write path (localStorage)', () => {
     expect(afterReset.background).toBe('')
     expect(buildSnapshotObject(afterReset).colors.background).toBe('')
   })
+
+  it('applyPatch clears stale top-level role mirrors only when explicitly clearing mode roles leaves both empty', () => {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        ...DEFAULT_SETTINGS,
+        background: '#112233',
+        accent: '#445566',
+        light: { ...DEFAULT_SETTINGS.light, background: '', accent: '' },
+        dark: { ...DEFAULT_SETTINGS.dark, background: '#112233', accent: '#445566', preset: 'custom' },
+      }),
+    )
+    const { store, face } = mount()
+
+    // Appearance-only patch must preserve legacy role mirrors
+    face.applyPatch!({ surfaceAlpha: 0.8 })
+    expect(store.getSnapshot().settings.background).toBe('#112233')
+    expect(store.getSnapshot().settings.accent).toBe('#445566')
+
+    // Clearing mode roles explicitly to '' when both modes end up '' clears the stale top-level mirror
+    face.applyPatch!({
+      light: { background: '', accent: '', preset: 'custom' },
+      dark: { background: '', accent: '#abcdef', preset: 'custom' },
+      preset: 'custom',
+    })
+    const afterPatch = store.getSnapshot().settings
+    expect(afterPatch.background).toBe('')
+    expect(afterPatch.light.background).toBe('')
+    expect(afterPatch.dark.background).toBe('')
+    // accent still set in dark mode, so mirror stays untouched
+    expect(afterPatch.accent).toBe('#445566')
+    expect(afterPatch.dark.accent).toBe('#abcdef')
+    expect(storedSettings()?.background).toBe('')
+    expect(buildSnapshotObject(afterPatch).colors.background).toBe('')
+  })
 })

@@ -58,6 +58,7 @@ const DEFAULT_VISUAL_SETTINGS: AppearanceVisualSettings = buildSnapshotObject(DE
 
 let cachedEnvelope: SavedPresetsEnvelope = { version: 1, items: [] }
 let lastPersistedRaw: string | null = null
+let hasUnpersistedLocal = false
 
 function normalizePresetName(name: string): string {
   return name.trim().slice(0, MAX_PRESET_NAME_LENGTH).trim()
@@ -311,6 +312,7 @@ function persistSavedPresets(envelope: SavedPresetsEnvelope): boolean {
     localStorage.setItem(SAVED_PRESETS_KEY, serialized)
     cachedEnvelope = clean
     lastPersistedRaw = serialized
+    hasUnpersistedLocal = false
     return true
   } catch {
     return false
@@ -324,6 +326,7 @@ function syncEnvelopeFromStorage(): SavedPresetsEnvelope {
     if (raw === null) {
       cachedEnvelope = { version: 1, items: [] }
       lastPersistedRaw = null
+      hasUnpersistedLocal = false
       return cachedEnvelope
     }
     if (raw === lastPersistedRaw) {
@@ -334,6 +337,7 @@ function syncEnvelopeFromStorage(): SavedPresetsEnvelope {
     cachedEnvelope = merged
     if (envelopesEqual(merged, remote)) {
       lastPersistedRaw = raw
+      hasUnpersistedLocal = false
     }
     return merged
   } catch {
@@ -342,8 +346,9 @@ function syncEnvelopeFromStorage(): SavedPresetsEnvelope {
 }
 
 /**
- * Load saved presets from localStorage, tolerating missing, unreadable, or corrupt data
- * while merging any concurrent remote updates with the in-memory envelope.
+ * Load saved presets from localStorage, tolerating missing, unreadable, or corrupt data.
+ * Adopts the stored envelope directly when there are no unpersisted local changes so
+ * remounted tabs do not resurrect presets whose tombstones were pruned while unmounted.
  * @returns sanitized list of saved presets.
  */
 export function loadSavedPresets(): SavedPreset[] {
@@ -353,16 +358,23 @@ export function loadSavedPresets(): SavedPreset[] {
     if (raw === null) {
       cachedEnvelope = { version: 1, items: [] }
       lastPersistedRaw = null
+      hasUnpersistedLocal = false
       return []
     }
     if (raw === lastPersistedRaw) {
       return cachedEnvelope.items
     }
     const remote = parseEnvelope(raw)
+    if (!hasUnpersistedLocal) {
+      cachedEnvelope = remote
+      lastPersistedRaw = raw
+      return remote.items
+    }
     const merged = mergeSavedPresetEnvelopes(cachedEnvelope, remote)
     cachedEnvelope = merged
     if (envelopesEqual(merged, remote)) {
       lastPersistedRaw = raw
+      hasUnpersistedLocal = false
     }
     return merged.items
   } catch {
@@ -382,6 +394,7 @@ export function reconcileSavedPresets(): SavedPreset[] {
     if (raw === null) {
       cachedEnvelope = { version: 1, items: [] }
       lastPersistedRaw = null
+      hasUnpersistedLocal = false
       return []
     }
     if (raw === lastPersistedRaw) {
@@ -392,10 +405,12 @@ export function reconcileSavedPresets(): SavedPreset[] {
     if (!envelopesEqual(merged, remote)) {
       if (!persistSavedPresets(merged)) {
         cachedEnvelope = merged
+        hasUnpersistedLocal = true
       }
     } else {
       cachedEnvelope = merged
       lastPersistedRaw = raw
+      hasUnpersistedLocal = false
     }
     return merged.items
   } catch {
@@ -426,8 +441,9 @@ export function subscribeSavedPresets(onChange: (items: SavedPreset[]) => void):
 /**
  * Save or overwrite a named preset from the current appearance settings.
  * Trims and caps names at `MAX_PRESET_NAME_LENGTH` (32), ignores empty names,
- * overwrites existing presets matching case-insensitively, caps the list at
- * `MAX_SAVED_PRESETS` (20), and rolls back cleanly on storage quota errors.
+ * overwrites existing presets matching case-insensitively, refuses new names
+ * when `MAX_SAVED_PRESETS` (20) is already reached (never evicting existing
+ * entries), and rolls back cleanly on storage quota errors.
  * @param name - user-entered preset name.
  * @param settings - current appearance settings to snapshot.
  * @returns authoritative preset list and whether persistence succeeded.
@@ -459,6 +475,9 @@ export function saveNamedPreset(name: string, settings: AppearanceSettings): Sav
     }
     nextItems = [updated, ...current.items.filter((_, index) => index !== existingIndex)]
   } else {
+    if (current.items.length >= MAX_SAVED_PRESETS) {
+      return { items: current.items, persisted: false }
+    }
     targetId = generatePresetId()
     const created: SavedPreset = {
       id: targetId,
@@ -466,7 +485,7 @@ export function saveNamedPreset(name: string, settings: AppearanceSettings): Sav
       updatedAt: now,
       snapshot,
     }
-    nextItems = [created, ...current.items].slice(0, MAX_SAVED_PRESETS)
+    nextItems = [created, ...current.items]
   }
 
   const nextDeleted = current.deleted ? { ...current.deleted } : undefined

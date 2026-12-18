@@ -1041,4 +1041,68 @@ describe('AppearanceCustomizerRow', () => {
     // set('preset', 'custom') must NOT fire when setModeRole is present so opposite mode preset stays intact
     expect(b.set).not.toHaveBeenCalledWith('preset', 'custom')
   })
+
+  it('preserves v1 top-level colors fallback even when an empty light/dark section is present', () => {
+    const payload = JSON.stringify({ version: 1, colors: { accent: '#123456' }, light: {} })
+
+    // 1. With applyPatch (light active)
+    const b1 = mount({ withApplyPatch: true })
+    fireEvent.click(screen.getByRole('tab', { name: /Light Mode/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Import snapshot' }))
+    fireEvent.change(screen.getByLabelText('Import snapshot'), { target: { value: payload } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(b1.applyPatch).toHaveBeenCalledWith(expect.objectContaining({
+      light: expect.objectContaining({ accent: '#123456', preset: 'custom' }),
+      preset: 'custom',
+    }))
+    cleanup()
+
+    // 2. Fallback path without applyPatch (light active)
+    const b2 = mount({ withApplyPatch: false, withApplyModeColors: true })
+    fireEvent.click(screen.getByRole('tab', { name: /Light Mode/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Import snapshot' }))
+    fireEvent.change(screen.getByLabelText('Import snapshot'), { target: { value: payload } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(b2.applyModeColors).toHaveBeenCalledWith('light', { accent: '#123456' })
+    cleanup()
+
+    // 3. v2 single-mode payload must NOT apply top-level colors into empty/omitted mode
+    const b3 = mount({ withApplyPatch: true })
+    fireEvent.click(screen.getByRole('tab', { name: /Dark Mode/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Import snapshot' }))
+    fireEvent.change(screen.getByLabelText('Import snapshot'), {
+      target: { value: JSON.stringify({ version: 2, colors: { accent: '#ff00aa' }, light: {} }) },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+    expect(b3.applyPatch).toHaveBeenCalledWith(expect.objectContaining({
+      light: { preset: 'custom' },
+      preset: 'custom',
+    }))
+    expect((b3.applyPatch!.mock.calls[0] as [AppearanceSettingsPatch])[0].dark).toBeUndefined()
+  })
+
+  it('shows full hint instead of storage error when another tab filled saved presets to 20 before save', () => {
+    const b = mount({ withApplyPatch: true })
+    const nameInput = screen.getByPlaceholderText('Preset name (e.g. Night Glass)') as HTMLInputElement
+    const saveBtn = screen.getByRole('button', { name: 'Save current' }) as HTMLButtonElement
+
+    // Another tab fills storage to 20 presets without dispatching StorageEvent yet
+    const externalSnapshot = buildSnapshotObject(b.store.getSnapshot().settings)
+    const fullItems = Array.from({ length: 20 }, (_, i) => ({
+      id: `remote-full-${i}`,
+      name: `Remote Preset ${i + 1}`,
+      updatedAt: 500_000 + i,
+      snapshot: externalSnapshot,
+    }))
+    localStorage.setItem(SAVED_PRESETS_KEY, JSON.stringify({ version: 1, items: fullItems }))
+
+    fireEvent.change(nameInput, { target: { value: 'Overflow Preset' } })
+    fireEvent.click(saveBtn)
+
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText('Reached the 20 saved presets limit')).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Remote Preset 1' })).toBeDefined()
+    expect(screen.queryByRole('button', { name: 'Overflow Preset' })).toBeNull()
+    expect(nameInput.value).toBe('Overflow Preset')
+  })
 })

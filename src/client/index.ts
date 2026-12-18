@@ -365,6 +365,22 @@ export function apply(ctx: ClientContext): void {
       merged.sidebarAlpha = definedPartial.sidebarOpaque ? 1 : surfaceAlpha
     }
     const next = sanitizeSettings(merged, current)
+    const incomingLight = definedPartial.light !== null && typeof definedPartial.light === 'object' && !Array.isArray(definedPartial.light)
+      ? (definedPartial.light as Record<string, unknown>)
+      : undefined
+    const incomingDark = definedPartial.dark !== null && typeof definedPartial.dark === 'object' && !Array.isArray(definedPartial.dark)
+      ? (definedPartial.dark as Record<string, unknown>)
+      : undefined
+    for (const role of APPEARANCE_ROLES) {
+      if (
+        !(role in definedPartial)
+        && (incomingLight?.[role] === '' || incomingDark?.[role] === '')
+        && next.light[role] === ''
+        && next.dark[role] === ''
+      ) {
+        next[role] = ''
+      }
+    }
     if ('backgroundVideo' in definedPartial && next.backgroundVideo !== '') {
       next.backgroundImage = ''
       next.imageDark = false

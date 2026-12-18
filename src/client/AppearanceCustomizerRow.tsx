@@ -551,6 +551,7 @@ export function AppearanceCustomizerRow({
     }
   }
   const applySnapshotPayload = (payload: {
+    version?: number
     light?: Partial<Record<AppearanceRole, string>>
     dark?: Partial<Record<AppearanceRole, string>>
     colors?: Partial<Record<AppearanceRole, string>>
@@ -559,17 +560,27 @@ export function AppearanceCustomizerRow({
     const hasLight = payload.light !== undefined
     const hasDark = payload.dark !== undefined
     const hasColors = payload.colors !== undefined && Object.keys(payload.colors).length > 0
+    const isV1 = payload.version === 1 || payload.version === undefined
+    const useLegacyTopLevelColors = isV1 && hasColors && !(hasLight && hasDark)
     if (applyPatch && (payload.appearance !== undefined || hasLight || hasDark || hasColors)) {
       const patch: AppearanceSettingsPatch = {
         ...(payload.appearance ?? {}),
       }
       if (hasLight) {
-        patch.light = { ...payload.light, preset: 'custom' }
+        patch.light = {
+          ...(useLegacyTopLevelColors && activeMode === 'light' ? payload.colors : {}),
+          ...payload.light,
+          preset: 'custom',
+        }
       }
       if (hasDark) {
-        patch.dark = { ...payload.dark, preset: 'custom' }
+        patch.dark = {
+          ...(useLegacyTopLevelColors && activeMode === 'dark' ? payload.colors : {}),
+          ...payload.dark,
+          preset: 'custom',
+        }
       }
-      if (!hasLight && !hasDark && hasColors) {
+      if (useLegacyTopLevelColors && patch[activeMode] === undefined) {
         patch[activeMode] = { ...payload.colors, preset: 'custom' }
       }
       if (hasLight || hasDark || hasColors) {
@@ -578,25 +589,26 @@ export function AppearanceCustomizerRow({
       applyPatch(patch)
       return
     }
-    if (hasLight) {
+    const lightColors = useLegacyTopLevelColors && activeMode === 'light'
+      ? { ...payload.colors, ...(payload.light ?? {}) }
+      : payload.light
+    const darkColors = useLegacyTopLevelColors && activeMode === 'dark'
+      ? { ...payload.colors, ...(payload.dark ?? {}) }
+      : payload.dark
+    const applyLight = lightColors !== undefined
+    const applyDark = darkColors !== undefined
+    if (applyLight) {
       if (applyModeColors) {
-        applyModeColors('light', payload.light!)
-      } else if (!hasDark) {
-        applyColors(payload.light!)
+        applyModeColors('light', lightColors)
+      } else if (!applyDark) {
+        applyColors(lightColors)
       }
     }
-    if (hasDark) {
+    if (applyDark) {
       if (applyModeColors) {
-        applyModeColors('dark', payload.dark!)
+        applyModeColors('dark', darkColors)
       } else {
-        applyColors(payload.dark!)
-      }
-    }
-    if (!hasLight && !hasDark && hasColors) {
-      if (applyModeColors) {
-        applyModeColors(activeMode, payload.colors!)
-      } else {
-        applyColors(payload.colors!)
+        applyColors(darkColors)
       }
     }
     if (payload.appearance !== undefined) {
@@ -616,6 +628,7 @@ export function AppearanceCustomizerRow({
         if (parsed[role] !== undefined) roleColors[role] = parsed[role]
       }
       applySnapshotPayload({
+        version: parsed.version,
         light: parsed.light,
         dark: parsed.dark,
         colors: roleColors,
@@ -639,7 +652,10 @@ export function AppearanceCustomizerRow({
     const result = saveNamedPreset(presetName, settings)
     setSavedPresets(result.items)
     if (!result.persisted) {
-      setPresetError(true)
+      const matchedExisting = result.items.some(
+        preset => preset.name.toLowerCase() === normalizedPresetKey,
+      )
+      setPresetError(result.items.length < MAX_SAVED_PRESETS || matchedExisting)
       return
     }
     setPresetError(false)

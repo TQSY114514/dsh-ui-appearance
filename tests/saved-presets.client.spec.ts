@@ -119,14 +119,27 @@ describe('saved-presets', () => {
     expect(deleteSavedPreset('non-existent')).toEqual({ items: afterDelete.items, persisted: true })
   })
 
-  it('caps saved presets at MAX_SAVED_PRESETS (20)', () => {
-    for (let i = 1; i <= MAX_SAVED_PRESETS + 5; i += 1) {
-      saveNamedPreset(`Preset ${i}`, full({ glassBlur: i % 20 }))
+  it('refuses new saves past MAX_SAVED_PRESETS (20) without evicting existing presets, while allowing overwrites', () => {
+    for (let i = 1; i <= MAX_SAVED_PRESETS; i += 1) {
+      expect(saveNamedPreset(`Preset ${i}`, full({ glassBlur: i % 20 })).persisted).toBe(true)
     }
+    const overflow = saveNamedPreset('Preset 21', full({ glassBlur: 11 }))
+    expect(overflow.persisted).toBe(false)
+    expect(overflow.items).toHaveLength(MAX_SAVED_PRESETS)
+    expect(overflow.items.some((item) => item.name === 'Preset 1')).toBe(true)
+    expect(overflow.items.some((item) => item.name === 'Preset 21')).toBe(false)
+
     const loaded = loadSavedPresets()
     expect(loaded).toHaveLength(MAX_SAVED_PRESETS)
-    expect(loaded[0].name).toBe(`Preset ${MAX_SAVED_PRESETS + 5}`)
-    expect(loaded.some((item) => item.name === 'Preset 1')).toBe(false)
+    expect(loaded.some((item) => item.name === 'Preset 1')).toBe(true)
+    expect(loaded.some((item) => item.name === 'Preset 21')).toBe(false)
+
+    // Overwriting an existing preset name while full still succeeds.
+    const overwritten = saveNamedPreset('preset 1', full({ glassBlur: 15 }))
+    expect(overwritten.persisted).toBe(true)
+    expect(overwritten.items).toHaveLength(MAX_SAVED_PRESETS)
+    expect(overwritten.items[0].name).toBe('preset 1')
+    expect(overwritten.items[0].snapshot.appearance.glassBlur).toBe(15)
   })
 
   it('tolerates missing or corrupt localStorage safely', () => {
@@ -406,6 +419,28 @@ describe('saved-presets', () => {
     expect(Object.hasOwn(merged.deleted ?? {}, 'constructor')).toBe(false)
     expect(Object.hasOwn(merged.deleted ?? {}, 'prototype')).toBe(false)
     expect(merged.deleted).toEqual({ 'safe-deleted': 1700000000005 })
+  })
+
+  it('does not resurrect a deleted preset on loadSavedPresets after 50+ newer tombstones prune its tombstone', () => {
+    const seeded = saveNamedPreset('Old Preset', full({ accent: '#123456' }))
+    const oldPreset = seeded.items[0]
+    expect(loadSavedPresets().map((item) => item.id)).toEqual([oldPreset.id])
+
+    // Simulate another tab deleting Old Preset and then creating+deleting 50+ more presets,
+    // pruning Old Preset's tombstone out of the newest 50 entries in localStorage.
+    const newerDeleted: Record<string, number> = {}
+    for (let i = 1; i <= 55; i += 1) {
+      newerDeleted[`newer-del-${i}`] = oldPreset.updatedAt + 100 + i
+    }
+    localStorage.setItem(SAVED_PRESETS_KEY, JSON.stringify({
+      version: 1,
+      items: [],
+      deleted: newerDeleted,
+    }))
+
+    // Remounting calls loadSavedPresets(): must adopt remote cleanly without resurrecting Old Preset.
+    expect(loadSavedPresets()).toEqual([])
+    expect(reconcileSavedPresets()).toEqual([])
   })
 })
 
