@@ -113,7 +113,7 @@
 
 .switchOn .switchThumb {
   transform: translateX(18px);
-  background: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1));
+  background: var(--dsw-appearance-brand-on-ink, var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1)));
 }
 
 .disabledNotice {
@@ -584,7 +584,7 @@
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--dsw-alias-brand-primary);
-  color: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1));
+  color: var(--dsw-appearance-brand-on-ink, var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1)));
   font-weight: 600;
 }
 

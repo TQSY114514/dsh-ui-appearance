@@ -277,4 +277,88 @@ describe('collectBundleFiles', () => {
     expect(bundles.filter((b) => b.content.includes('pkg-b-cycle'))).toHaveLength(1)
     expect(bundles.filter((b) => b.content.includes('root-cycle'))).toHaveLength(1)
   })
+
+  it('prefers realpath ancestor node_modules (.pnpm layout) over symlinked hoisted siblings', () => {
+    const root = makeTempDir()
+    const pnpmStore = join(root, 'node_modules', '.pnpm')
+    const dshSlot = join(pnpmStore, '@deepseek-ai+dsh@0.2.0', 'node_modules', '@deepseek-ai')
+    const dshRealDir = join(dshSlot, 'dsh')
+    const runtimeRealDir = join(pnpmStore, '@deepseek-ai+dsh-client-runtime@0.2.0', 'node_modules', '@deepseek-ai', 'dsh-client-runtime')
+    const hoistedScope = join(root, 'node_modules', '@deepseek-ai')
+
+    writePackage(
+      dshRealDir,
+      {
+        name: '@deepseek-ai/dsh',
+        version: '0.2.0',
+        dependencies: {
+          '@deepseek-ai/dsh-client-runtime': '0.2.0',
+        },
+      },
+      {
+        'lib/index.js': 'export const dshRoot = true',
+      },
+    )
+    writePackage(
+      runtimeRealDir,
+      {
+        name: '@deepseek-ai/dsh-client-runtime',
+        version: '0.2.0',
+      },
+      {
+        'lib/client.js': 'export const source = "pnpm-peer-token"',
+      },
+    )
+    // Link peer runtime into dsh's .pnpm virtual store slot
+    symlinkSync(runtimeRealDir, join(dshSlot, 'dsh-client-runtime'), 'junction')
+    // Link top-level dsh symlink and an incompatible hoisted runtime sibling
+    mkdirSync(hoistedScope, { recursive: true })
+    symlinkSync(dshRealDir, join(hoistedScope, 'dsh'), 'junction')
+    writePackage(
+      join(hoistedScope, 'dsh-client-runtime'),
+      {
+        name: '@deepseek-ai/dsh-client-runtime',
+        version: '0.1.0',
+      },
+      {
+        'lib/client.js': 'export const source = "wrong-hoisted-token"',
+      },
+    )
+
+    const bundles = collectBundleFiles(join(hoistedScope, 'dsh'))
+    const combined = bundles.map((b) => b.content).join('\n')
+    expect(combined).toContain('pnpm-peer-token')
+    expect(combined).not.toContain('wrong-hoisted-token')
+  })
+
+  it('collects symlinked bundle files and directories while ignoring symlink cycles and dangling links', () => {
+    const root = makeTempDir()
+    const dshDir = join(root, 'node_modules', '@deepseek-ai', 'dsh')
+    const externalDir = join(root, 'external-assets')
+
+    writePackage(
+      dshDir,
+      { name: '@deepseek-ai/dsh', version: '0.2.0' },
+      { 'lib/base.js': 'export const base = "base-token"' },
+    )
+    mkdirSync(join(externalDir, 'nested'), { recursive: true })
+    writeFileSync(join(externalDir, 'linked-bundle.js'), 'export const linked = "symlinked-js-token"', 'utf8')
+    writeFileSync(join(externalDir, 'linked-style.css'), '.x { color: var(--symlinked-css-token); }', 'utf8')
+    writeFileSync(join(externalDir, 'nested', 'dir-bundle.js'), 'export const fromDir = "symlinked-dir-token"', 'utf8')
+
+    mkdirSync(join(dshDir, 'dist'), { recursive: true })
+    symlinkSync(join(externalDir, 'linked-bundle.js'), join(dshDir, 'dist', 'linked.js'), 'file')
+    symlinkSync(join(externalDir, 'linked-style.css'), join(dshDir, 'dist', 'linked.css'), 'file')
+    symlinkSync(join(externalDir, 'nested'), join(dshDir, 'dist', 'linked-dir'), 'junction')
+    symlinkSync(join(dshDir, 'dist'), join(externalDir, 'nested', 'cycle-back'), 'junction')
+    symlinkSync(join(root, 'does-not-exist.js'), join(dshDir, 'dist', 'dangling.js'), 'file')
+
+    const bundles = collectBundleFiles(dshDir)
+    const combined = bundles.map((b) => b.content).join('\n')
+    expect(combined).toContain('base-token')
+    expect(combined).toContain('symlinked-js-token')
+    expect(combined).toContain('--symlinked-css-token')
+    expect(combined).toContain('symlinked-dir-token')
+    expect(bundles.filter((b) => b.content.includes('symlinked-dir-token'))).toHaveLength(1)
+  })
 })

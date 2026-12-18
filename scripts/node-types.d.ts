@@ -20,6 +20,7 @@ declare module 'node:fs' {
     name: string
     isDirectory(): boolean
     isFile(): boolean
+    isSymbolicLink(): boolean
   }
 
   export interface Stats {

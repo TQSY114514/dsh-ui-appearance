@@ -375,8 +375,15 @@ export function AppearanceCustomizerRow({
     set('preset', 'custom')
   }
 
+  const clearBackgroundErrors = (): void => {
+    setReadError(null)
+    setVideoError(null)
+    setUrlError(null)
+  }
+
   const readFile = async (file: File | undefined): Promise<void> => {
     if (file === undefined) return
+    clearBackgroundErrors()
     // Pre-classify the common failures so the hint can say why; the same
     // guards stay authoritative inside readImageFile.
     if (!file.type.startsWith('image/')) {
@@ -388,7 +395,6 @@ export function AppearanceCustomizerRow({
       return
     }
     setReading(true)
-    setReadError(null)
     try {
       const payload = await prepareImage(file)
       // Store by reference; the settings only carry the record key.
@@ -405,6 +411,7 @@ export function AppearanceCustomizerRow({
   }
   const readVideo = async (file: File | undefined): Promise<void> => {
     if (file === undefined) return
+    clearBackgroundErrors()
     if (!isVideoFile(file)) {
       setVideoError('type')
       return
@@ -414,7 +421,6 @@ export function AppearanceCustomizerRow({
       return
     }
     setVideoReading(true)
-    setVideoError(null)
     try {
       // Replacing a video must drop the previous IndexedDB record, or the
       // store accumulates one entry per upload. Delete only after saving
@@ -430,14 +436,15 @@ export function AppearanceCustomizerRow({
     }
   }
   const removeVideo = (): void => {
+    clearBackgroundErrors()
     if (settings.backgroundVideo !== '') void deleteVideo(settings.backgroundVideo)
     setVideo(null)
   }
   const loadFromUrl = async (): Promise<void> => {
     const url = urlDraft.trim()
     if (url === '') return
+    clearBackgroundErrors()
     setUrlReading(true)
-    setUrlError(null)
     try {
       if (classifyUrl(url) === 'video') {
         const file = await loadVideoFromUrl(url)
@@ -660,7 +667,7 @@ export function AppearanceCustomizerRow({
               {settings.backgroundImage !== '' && (
                 <>
                   <BackgroundThumb token={settings.backgroundImage} />
-                  <button type="button" className={css.ghostButton} onClick={() => { setImage(null) }}>
+                  <button type="button" className={css.ghostButton} onClick={() => { clearBackgroundErrors(); setImage(null) }}>
                     {t('background.remove')}
                   </button>
                 </>

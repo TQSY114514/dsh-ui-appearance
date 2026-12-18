@@ -781,8 +781,8 @@ describe('AppearanceApplier', () => {
     expect(body.style.getPropertyValue('--dsw-appearance-bg-base-light')).toBe('#ffffff')
     expect(body.style.getPropertyValue('--dsw-appearance-bg-base-dark')).toBe('#151517')
 
-    // 3. When imageDark is true, light fallback darkens to #151517
-    applier.apply(full({ imageDark: true }))
+    // 3. When background media is active with imageDark: true, light fallback darkens to #151517
+    applier.apply(full({ backgroundImage: 'data:image/png;base64,AAAA', imageDark: true }))
     expect(body.style.getPropertyValue('--dsw-appearance-bg-base-light')).toBe('#151517')
     expect(body.style.getPropertyValue('--dsw-appearance-bg-base-dark')).toBe('#151517')
 
@@ -1604,6 +1604,24 @@ describe('AppearanceApplier', () => {
     } finally {
       applier.dispose()
       createUrlMock.mockImplementation(() => 'blob:mock')
+    }
+  })
+
+  it('keeps --dsw-appearance-bg-base-light at #ffffff when imageDark is true without background media', () => {
+    const { ctx } = fakeCtx()
+    const applier = new AppearanceApplier(ctx)
+    const body = document.body
+    try {
+      applier.apply(full({ backgroundImage: '', backgroundVideo: '', imageDark: true }))
+      expect(body.style.getPropertyValue('--dsw-appearance-bg-base-light')).toBe('#ffffff')
+
+      applier.apply(full({ backgroundImage: 'data:image/png;base64,AAAA', backgroundVideo: '', imageDark: true }))
+      expect(body.style.getPropertyValue('--dsw-appearance-bg-base-light')).toBe('#151517')
+
+      applier.apply(full({ backgroundImage: '', backgroundVideo: 'vid-key-1', imageDark: true }))
+      expect(body.style.getPropertyValue('--dsw-appearance-bg-base-light')).toBe('#151517')
+    } finally {
+      applier.dispose()
     }
   })
 })

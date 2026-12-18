@@ -26,7 +26,7 @@ import { createAppearanceRowStore } from './settings-store.ts'
 import { en, zh, type AppearanceKey } from './locales.ts'
 import {
   APPEARANCE_ROLES, DEFAULT_SETTINGS, DEFAULT_LIGHT_THEME, DEFAULT_DARK_THEME, sanitizeSettings,
-  type AppearanceRole, type AppearanceSettings, type ThemeMode,
+  type AppearanceRole, type AppearanceSettings, type ModeThemeSettings, type ThemeMode,
 } from '../appearance-settings.ts'
 import { APPEARANCE_PRESETS, LIGHT_PRESETS, DARK_PRESETS } from './tokens.ts'
 import { AppearanceApplier } from './applier.ts'
@@ -280,32 +280,54 @@ export function apply(ctx: ClientContext): void {
     }
   }
   const applyPatch = (partial: Partial<AppearanceSettings>): void => {
+    if (partial === null || typeof partial !== 'object') return
     syncLatestStoredBase()
     const prevImage = current.backgroundImage
     const prevVideo = current.backgroundVideo
-    const merged: Record<string, unknown> = { ...current, ...partial }
+    const definedPartial: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(partial)) {
+      if (value !== undefined) definedPartial[key] = value
+    }
+    const mergeMode = (base: ModeThemeSettings, incoming: unknown): ModeThemeSettings => {
+      if (incoming === null || typeof incoming !== 'object' || Array.isArray(incoming)) {
+        return { ...base }
+      }
+      const next: ModeThemeSettings = { ...base }
+      for (const [key, value] of Object.entries(incoming)) {
+        if (value !== undefined) {
+          (next as unknown as Record<string, unknown>)[key] = value
+        }
+      }
+      return next
+    }
+    const merged: Record<string, unknown> = {
+      ...current,
+      ...definedPartial,
+      light: definedPartial.light !== undefined ? mergeMode(current.light, definedPartial.light) : { ...current.light },
+      dark: definedPartial.dark !== undefined ? mergeMode(current.dark, definedPartial.dark) : { ...current.dark },
+    }
     if (
-      partial !== null
-      && typeof partial === 'object'
-      && 'sidebarOpaque' in partial
-      && !('sidebarAlpha' in partial)
-      && typeof partial.sidebarOpaque === 'boolean'
+      'sidebarOpaque' in definedPartial
+      && !('sidebarAlpha' in definedPartial)
+      && typeof definedPartial.sidebarOpaque === 'boolean'
     ) {
       const surfaceAlpha = typeof merged.surfaceAlpha === 'number' && Number.isFinite(merged.surfaceAlpha)
         ? Math.min(1, Math.max(0, merged.surfaceAlpha))
         : current.surfaceAlpha
-      merged.sidebarAlpha = partial.sidebarOpaque ? 1 : surfaceAlpha
+      merged.sidebarAlpha = definedPartial.sidebarOpaque ? 1 : surfaceAlpha
     }
     const next = sanitizeSettings(merged, current)
-    if (partial !== null && typeof partial === 'object') {
-      if ('backgroundVideo' in partial && next.backgroundVideo !== '') {
-        if (next.backgroundImage !== '' && !next.backgroundImage.startsWith('data:') && next.backgroundImage !== prevImage) {
-          void deleteImage(next.backgroundImage)
-        }
-        next.backgroundImage = ''
-        next.imageDark = false
-      } else if ('backgroundImage' in partial && next.backgroundImage !== '') {
+    if ('backgroundVideo' in definedPartial && next.backgroundVideo !== '') {
+      if (next.backgroundImage !== '' && !next.backgroundImage.startsWith('data:') && next.backgroundImage !== prevImage) {
+        void deleteImage(next.backgroundImage)
+      }
+      next.backgroundImage = ''
+      next.imageDark = false
+    } else if ('backgroundImage' in definedPartial) {
+      if (next.backgroundImage !== '') {
         next.backgroundVideo = ''
+      } else {
+        next.imageDark = false
       }
     }
     if (prevImage !== '' && !prevImage.startsWith('data:') && prevImage !== next.backgroundImage) {
@@ -325,6 +347,11 @@ export function apply(ctx: ClientContext): void {
       ...patch[mode],
       [role]: value,
       preset: 'custom',
+    }
+    // Clear the legacy top-level mirror when both modes are stock so stale
+    // migrated flat colors do not resurrect after clearing per-mode edits.
+    if (value === '' && patch.light[role] === '' && patch.dark[role] === '') {
+      patch[role] = ''
     }
     // Top-level role fields are a legacy mirror only: dual-mode writes must
     // NOT pollute them, or the untouched mode falls back to this value via
@@ -391,6 +418,11 @@ export function apply(ctx: ClientContext): void {
       }
     }
     const patch = { ...current, [mode]: updatedTheme }
+    if (id === 'default') {
+      for (const role of APPEARANCE_ROLES) {
+        if (patch.light[role] === '' && patch.dark[role] === '') patch[role] = ''
+      }
+    }
     patch.preset = id
     current = patch
     commit()
@@ -415,6 +447,9 @@ export function apply(ctx: ClientContext): void {
     syncLatestStoredBase()
     const defaultMode = mode === 'light' ? DEFAULT_LIGHT_THEME : DEFAULT_DARK_THEME
     const patch = { ...current, [mode]: { ...defaultMode, preset: 'default' } }
+    for (const role of APPEARANCE_ROLES) {
+      if (patch.light[role] === '' && patch.dark[role] === '') patch[role] = ''
+    }
     patch.preset = 'default'
     current = patch
     commit()
@@ -459,9 +494,25 @@ export function apply(ctx: ClientContext): void {
     }
   }
 
-  const translate = typeof ctx.locale.bind === 'function'
-    ? ctx.locale.bind(SETTINGS_NS)
-    : (key: AppearanceKey) => zh[key] ?? en[key] ?? key
+  const fallbackTranslate = (key: AppearanceKey): string => zh[key] ?? en[key] ?? key
+  let boundTranslate: ((key: AppearanceKey) => string) | undefined
+  if (typeof ctx.locale.bind === 'function') {
+    try {
+      boundTranslate = ctx.locale.bind(SETTINGS_NS)
+    } catch (error) {
+      console.warn('[dsh-ui-appearance] Failed to bind settings locale namespace:', error)
+    }
+  }
+  const translate = (key: AppearanceKey): string => {
+    if (boundTranslate === undefined) return fallbackTranslate(key)
+    try {
+      const value = boundTranslate(key)
+      return typeof value === 'string' && value.length > 0 ? value : fallbackTranslate(key)
+    } catch (error) {
+      console.warn('[dsh-ui-appearance] Failed to translate settings label:', error)
+      return fallbackTranslate(key)
+    }
+  }
 
   let fallbackAttempted = false
   const registerLegacyFallback = (): unknown => {

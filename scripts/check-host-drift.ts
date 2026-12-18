@@ -153,18 +153,16 @@ function readDeepseekDeps(pkgDir: string): string[] {
 
 function resolveDeepseekDep(pkgDir: string, depName: string): string | undefined {
   const shortName = depName.slice(`${DEEPSEEK_SCOPE}/`.length)
-  const searchRoots = [resolve(pkgDir)]
+  const resolved = resolve(pkgDir)
   const realPkgDir = safeRealpath(pkgDir)
-  if (realPkgDir !== searchRoots[0]) {
-    searchRoots.push(realPkgDir)
-  }
+  const searchRoots = realPkgDir !== resolved ? [realPkgDir, resolved] : [resolved]
 
   for (const startDir of searchRoots) {
     // 1. Direct nested dependency inside pkgDir/node_modules/@deepseek-ai/<shortName>.
     const nested = join(startDir, 'node_modules', DEEPSEEK_SCOPE, shortName)
     if (isDirectory(nested)) return nested
 
-    // 2. Direct sibling inside an @deepseek-ai directory (flat hoisted/global layouts).
+    // 2. Direct sibling inside an @deepseek-ai directory (flat hoisted/global or .pnpm layouts).
     const parent = dirname(startDir)
     if (basename(parent) === DEEPSEEK_SCOPE) {
       const sibling = join(parent, shortName)
@@ -185,13 +183,22 @@ function resolveDeepseekDep(pkgDir: string, depName: string): string | undefined
   return undefined
 }
 
-function collectFilesRecursive(dir: string, pattern: RegExp, out: string[]): void {
-  if (!existsSync(dir)) return
+function collectFilesRecursive(
+  dir: string,
+  pattern: RegExp,
+  out: string[],
+  visitedDirs: Set<string> = new Set(),
+): void {
+  if (!isDirectory(dir)) return
+  const realDir = safeRealpath(dir)
+  if (visitedDirs.has(realDir)) return
+  visitedDirs.add(realDir)
+
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name)
-    if (entry.isDirectory()) {
-      collectFilesRecursive(full, pattern, out)
-    } else if (entry.isFile() && pattern.test(entry.name)) {
+    if (entry.isDirectory() || (entry.isSymbolicLink() && isDirectory(full))) {
+      collectFilesRecursive(full, pattern, out, visitedDirs)
+    } else if ((entry.isFile() || (entry.isSymbolicLink() && isFile(full))) && pattern.test(entry.name)) {
       out.push(full)
     }
   }

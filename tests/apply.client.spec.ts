@@ -544,4 +544,103 @@ describe('apply write path (localStorage)', () => {
     expect(document.getElementById(STYLE_ID)).not.toBeNull()
     expect(document.getElementById(BG_LAYER_ID)).not.toBeNull()
   })
+
+  it('falls back to built-in strings when ctx.locale.bind or the bound translator throws', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    // 1. ctx.locale.bind throws
+    const bindThrowCtx = fakeCtx({
+      bind: () => {
+        throw new Error('locale bind unavailable')
+      },
+    })
+    expect(() => apply(bindThrowCtx.ctx)).not.toThrow()
+    const bindThrowOpts = bindThrowCtx.registerOptions()
+    expect(bindThrowOpts).toBeDefined()
+    expect(['外观定制', 'Appearance']).toContain((bindThrowOpts!.label as () => string)())
+
+    // 2. Bound translator function throws at call time
+    const translateThrowCtx = fakeCtx({
+      bind: () => () => {
+        throw new Error('translation lookup failed')
+      },
+    })
+    expect(() => apply(translateThrowCtx.ctx)).not.toThrow()
+    const translateThrowOpts = translateThrowCtx.registerOptions()
+    expect(translateThrowOpts).toBeDefined()
+    expect(['外观定制', 'Appearance']).toContain((translateThrowOpts!.label as () => string)())
+    expect(warn).toHaveBeenCalledTimes(2)
+  })
+
+  it('applyPatch ignores undefined properties and clears imageDark when backgroundImage is cleared', () => {
+    const { store, face } = mount()
+    face.setImage({ url: 'data:image/png;base64,AAAA', imageDark: true })
+    face.set('glassBlur', 10)
+    expect(storedSettings()?.imageDark).toBe(true)
+
+    face.applyPatch!({
+      backgroundImage: '',
+      glassBlur: undefined,
+      dark: undefined,
+    } as unknown as Parameters<NonNullable<typeof face.applyPatch>>[0])
+
+    const snap = store.getSnapshot().settings
+    expect(snap.backgroundImage).toBe('')
+    expect(snap.imageDark).toBe(false)
+    expect(snap.glassBlur).toBe(10)
+    expect(storedSettings()?.imageDark).toBe(false)
+    expect(storedSettings()?.glassBlur).toBe(10)
+  })
+
+  it('clears stale top-level role mirrors when resetMode, setModeRole, or applyModePreset leaves both modes empty', () => {
+    // 1. Seed storage with a stale top-level role mirror alongside dark.background
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        ...DEFAULT_SETTINGS,
+        background: '#112233',
+        accent: '#445566',
+        light: { ...DEFAULT_SETTINGS.light, background: '', accent: '' },
+        dark: { ...DEFAULT_SETTINGS.dark, background: '#112233', accent: '#445566', preset: 'custom' },
+      }),
+    )
+    const { store, face } = mount()
+
+    // resetMode('dark') clears dark.background and must also clear stale top-level mirror
+    face.resetMode!('dark')
+    expect(store.getSnapshot().settings.background).toBe('')
+    expect(store.getSnapshot().settings.accent).toBe('')
+    expect(storedSettings()?.background).toBe('')
+    expect(storedSettings()?.accent).toBe('')
+
+    // 2. setModeRole clearing the only remaining mode role clears the top-level mirror too
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        ...DEFAULT_SETTINGS,
+        background: '#123456',
+        light: { ...DEFAULT_SETTINGS.light, background: '' },
+        dark: { ...DEFAULT_SETTINGS.dark, background: '#123456', preset: 'custom' },
+      }),
+    )
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+    face.setModeRole!('dark', 'background', '')
+    expect(store.getSnapshot().settings.background).toBe('')
+    expect(storedSettings()?.background).toBe('')
+
+    // 3. applyModePreset(mode, 'default') also clears stale top-level mirrors when both modes become empty
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        ...DEFAULT_SETTINGS,
+        panel: '#223344',
+        light: { ...DEFAULT_SETTINGS.light, panel: '' },
+        dark: { ...DEFAULT_SETTINGS.dark, panel: '#223344', preset: 'custom' },
+      }),
+    )
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+    face.applyModePreset!('dark', 'default')
+    expect(store.getSnapshot().settings.panel).toBe('')
+    expect(storedSettings()?.panel).toBe('')
+  })
 })

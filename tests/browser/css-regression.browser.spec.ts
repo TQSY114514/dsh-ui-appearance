@@ -874,4 +874,47 @@ describe('Chromium CSS & contrast regressions', () => {
     expect(modalBg.a).toBe(0.75)
     expect(modalBg.b).toBeGreaterThan(modalBg.r)
   })
+
+  it('14. --dsw-appearance-brand-on-ink preserves >= 4.5 contrast over --dsw-alias-brand-primary when text is customized without accent', async () => {
+    const assertBrandOnInkContrast = async (containerSelector: string): Promise<void> => {
+      const { fgCss, bgCss } = await page.evaluate((sel) => {
+        const container = document.querySelector(sel)
+        if (!container) throw new Error(`Missing container: ${sel}`)
+        const probe = document.createElement('span')
+        probe.style.color =
+          'var(--dsw-appearance-brand-on-ink, var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-layer-1)))'
+        probe.style.backgroundColor = 'var(--dsw-alias-brand-primary)'
+        container.append(probe)
+        try {
+          const cs = window.getComputedStyle(probe)
+          return { fgCss: cs.color, bgCss: cs.backgroundColor }
+        } finally {
+          probe.remove()
+        }
+      }, containerSelector)
+      const fg = parseRgba(fgCss)
+      const bg = parseRgba(bgCss)
+      expect(fg.a).toBe(1)
+      expect(bg.a).toBe(1)
+      expect(contrastRatio(toHex(fg), toHex(bg))).toBeGreaterThanOrEqual(4.5)
+    }
+
+    await renderFixture(
+      page,
+      applierBundleCode,
+      full({ light: { ...DEFAULT_SETTINGS.light, text: '#f5f5f5' } }),
+      'light',
+    )
+    await assertBrandOnInkContrast('body')
+    await assertBrandOnInkContrast('[role="dialog"]')
+
+    await renderFixture(
+      page,
+      applierBundleCode,
+      full({ dark: { ...DEFAULT_DARK_THEME, text: '#111827' } }),
+      'dark',
+    )
+    await assertBrandOnInkContrast('body')
+    await assertBrandOnInkContrast('[role="dialog"]')
+  })
 })

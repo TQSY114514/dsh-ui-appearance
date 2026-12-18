@@ -528,4 +528,58 @@ describe('AppearanceCustomizerRow', () => {
     expect(deleteVideo).toHaveBeenCalledWith('old-video-key')
     expect(callOrder).toEqual(['saveVideo', 'setVideo', 'deleteVideo'])
   })
+
+  it('clears videoError when loading a valid video URL and clears urlError on local upload', async () => {
+    const b = mount()
+
+    // 1. Trigger a local videoError via invalid file type
+    const videoInput = document.querySelector('input[accept^="video/mp4"]')
+    if (!(videoInput instanceof HTMLInputElement)) throw new Error('missing video input')
+    const badFile = new File(['x'], 'notes.txt', { type: 'text/plain' })
+    Object.defineProperty(videoInput, 'files', { value: [badFile], configurable: true })
+    await act(async () => {
+      fireEvent.change(videoInput)
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+    })
+    expect(screen.getByText('That is not a video file')).toBeDefined()
+
+    // 2. Load a valid video from URL: must clear the stale videoError
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      blob: async () => new Blob(['vid'], { type: 'video/mp4' }),
+    } as unknown as Response)
+    const urlInput = screen.getByPlaceholderText('Paste an image or video URL') as HTMLInputElement
+    fireEvent.change(urlInput, { target: { value: 'https://example.com/clip.mp4' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Load' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+    })
+    expect(fetchSpy).toHaveBeenCalledWith('https://example.com/clip.mp4', { mode: 'cors' })
+    expect(b.setVideo).toHaveBeenCalledWith('video-key-1')
+    expect(screen.queryByText('That is not a video file')).toBeNull()
+
+    // 3. Trigger a urlError (empty blob -> 'network')
+    fetchSpy.mockResolvedValueOnce({
+      ok: true,
+      blob: async () => new Blob([], { type: 'image/png' }),
+    } as unknown as Response)
+    fireEvent.change(urlInput, { target: { value: 'https://example.com/empty.png' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Load' }))
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+    })
+    expect(screen.getByText('Could not load that URL — check the network or the address')).toBeDefined()
+
+    // 4. Upload a valid local image: must clear the stale urlError
+    const imageInput = document.querySelector('input[accept^="image/jpeg"]')
+    if (!(imageInput instanceof HTMLInputElement)) throw new Error('missing image input')
+    const goodImage = new File(['x'], 'wallpaper.png', { type: 'image/png' })
+    Object.defineProperty(imageInput, 'files', { value: [goodImage], configurable: true })
+    await act(async () => {
+      fireEvent.change(imageInput)
+      await new Promise(resolve => { setTimeout(resolve, 0) })
+    })
+    expect(b.setImage).toHaveBeenCalledWith({ url: 'img-key-1', imageDark: true })
+    expect(screen.queryByText('Could not load that URL — check the network or the address')).toBeNull()
+  })
 })

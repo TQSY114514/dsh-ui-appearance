@@ -310,6 +310,16 @@ ${HOST_SELECTORS.darkModeHtmlRoot} body[data-dsw-accent-ink-dark] ${HOST_SELECTO
 ${HOST_SELECTORS.darkModeBodyRoot}[data-dsw-accent-ink-dark] ${HOST_SELECTORS.accentSurfaceControls} {
   --dsw-alias-label-primary-foreground: var(--dsw-appearance-accent-ink-dark);
 }
+/* Master switch thumb & active badge on-brand ink: track effective brand fill
+   (stock or custom accent) rather than global label-primary-foreground, which
+   follows user text customization and can invert into the stock brand track. */
+${HOST_SELECTORS.lightModeRootGuard} ${HOST_SELECTORS.lightModeBodyGuard} {
+  --dsw-appearance-brand-on-ink: var(--dsw-appearance-primary-fill-ink-light);
+}
+${HOST_SELECTORS.darkModeHtmlRoot} body,
+${HOST_SELECTORS.darkModeBodyRoot} {
+  --dsw-appearance-brand-on-ink: var(--dsw-appearance-primary-fill-ink-dark);
+}
 /* Solid tags legibility (Issue: Agent Presets "新任务默认"):
    DSH's stock Tag component pairs background: var(--dsw-alias-label-primary)
    with color: var(--dsw-alias-bg-layer-3). Because bg-layer-3 is a surface
@@ -701,7 +711,7 @@ export class AppearanceApplier {
       }
     }
     const resolvedBg = resolveRole('background')
-    const defaultLightBase = value.imageDark ? '#151517' : '#ffffff'
+    const defaultLightBase = hasMedia && value.imageDark ? '#151517' : '#ffffff'
     const bgLight = resolvedBg.light || defaultLightBase
     const bgDark = resolvedBg.dark || '#151517'
     body.style.setProperty('--dsw-appearance-bg-base-light', bgLight)
