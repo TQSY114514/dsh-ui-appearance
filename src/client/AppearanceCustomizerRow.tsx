@@ -334,6 +334,8 @@ export function AppearanceCustomizerRow({
   const exportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const videoRef = useRef<HTMLInputElement | null>(null)
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
 
   useEffect(() => () => {
     if (exportTimerRef.current !== null) clearTimeout(exportTimerRef.current)
@@ -391,8 +393,9 @@ export function AppearanceCustomizerRow({
   const presetsCatalog = activeMode === 'light' ? LIGHT_PRESETS : DARK_PRESETS
 
   const applyWallpaperPalette = (accentHex: string, isDark: boolean): void => {
+    const currentSettings = settingsRef.current
     const targetMode: ThemeMode = isDark ? 'dark' : 'light'
-    const targetTheme = settings[targetMode]
+    const targetTheme = currentSettings[targetMode]
     if (setModeRole) {
       setModeRole(targetMode, 'accent', accentHex)
     } else {
@@ -400,13 +403,15 @@ export function AppearanceCustomizerRow({
     }
     const palette = derivePalette(accentHex, isDark)
     for (const [role, hex] of Object.entries(palette)) {
-      if ((targetTheme?.[role as AppearanceRole] ?? settings[role as AppearanceRole]) === '') {
+      if ((targetTheme?.[role as AppearanceRole] ?? currentSettings[role as AppearanceRole]) === '') {
         if (setModeRole) setModeRole(targetMode, role as AppearanceRole, hex)
         else set(role as AppearanceRole, hex)
       }
     }
     setActiveMode(targetMode)
-    set('preset', 'custom')
+    if (!setModeRole) {
+      set('preset', 'custom')
+    }
   }
 
   const clearBackgroundErrors = (): void => {

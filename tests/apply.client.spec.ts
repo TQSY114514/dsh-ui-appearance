@@ -4,6 +4,7 @@ import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type AppearanceSettings } from '../src/appearance-settings.ts'
 import { BG_LAYER_ID, STYLE_ID } from '../src/client/applier.ts'
+import { buildSnapshotObject } from '../src/client/color-scheme.ts'
 import { apply, SETTINGS_NS, STORAGE_KEY } from '../src/client/index.ts'
 import * as imageStore from '../src/client/image-store.ts'
 import { createAppearanceRowStore } from '../src/client/settings-store.ts'
@@ -883,5 +884,21 @@ describe('apply write path (localStorage)', () => {
     expect(snap3.light.border).toBe('#abcdef')
     expect(snap3.light.panel).toBe('#fafafa')
     expect(snap3.dark.border).toBe('#444444')
+  })
+
+  it('migrates legacy flat { background: #112233 }, clears dark + top-level mirror on resetMode(dark), and exports empty colors.background', () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ background: '#112233' }))
+    const { store, face } = mount()
+
+    // Legacy dark color was migrated into dark.background (with top-level mirror)
+    expect(store.getSnapshot().settings.dark.background).toBe('#112233')
+    expect(buildSnapshotObject(store.getSnapshot().settings).colors.background).toBe('#112233')
+
+    // Resetting dark clears both dark.background and the stale top-level mirror
+    face.resetMode!('dark')
+    const afterReset = store.getSnapshot().settings
+    expect(afterReset.dark.background).toBe('')
+    expect(afterReset.background).toBe('')
+    expect(buildSnapshotObject(afterReset).colors.background).toBe('')
   })
 })

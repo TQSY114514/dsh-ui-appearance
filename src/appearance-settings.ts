@@ -342,7 +342,8 @@ export function sanitizeSettings(
   for (const [field, { min, max }] of Object.entries(NUMERIC_BOUNDS)) {
     const value = source[field]
     if (typeof value === 'number' && Number.isFinite(value)) {
-      index[field] = Math.min(max, Math.max(min, value))
+      const clamped = Math.min(max, Math.max(min, value))
+      index[field] = clamped === 0 ? 0 : clamped
     }
   }
   for (const field of BOOLEAN_FIELDS) {
@@ -420,14 +421,18 @@ export function sanitizeSettings(
   result.schemaVersion = SETTINGS_SCHEMA_VERSION
 
   // Reconciliation for sidebarAlpha and sidebarOpaque (backward compatibility):
+  const clampZeroSafe = (n: number): number => {
+    const c = Math.min(1, Math.max(0, n))
+    return c === 0 ? 0 : c
+  }
   if (typeof source.sidebarAlpha === 'number' && Number.isFinite(source.sidebarAlpha)) {
-    result.sidebarAlpha = Math.min(1, Math.max(0, source.sidebarAlpha))
+    result.sidebarAlpha = clampZeroSafe(source.sidebarAlpha)
     result.sidebarOpaque = result.sidebarAlpha === 1
   } else if (source.sidebarOpaque === true) {
     result.sidebarAlpha = 1
     result.sidebarOpaque = true
   } else if (source.sidebarOpaque === false && typeof source.surfaceAlpha === 'number') {
-    result.sidebarAlpha = Math.min(1, Math.max(0, source.surfaceAlpha))
+    result.sidebarAlpha = Number.isFinite(source.surfaceAlpha) ? clampZeroSafe(source.surfaceAlpha) : 1
     result.sidebarOpaque = result.sidebarAlpha === 1
   } else {
     result.sidebarAlpha = 1
@@ -436,14 +441,14 @@ export function sanitizeSettings(
 
   // Reconciliation for modalAlpha (defaults to 1 for readability):
   if (typeof source.modalAlpha === 'number' && Number.isFinite(source.modalAlpha)) {
-    result.modalAlpha = Math.min(1, Math.max(0, source.modalAlpha))
+    result.modalAlpha = clampZeroSafe(source.modalAlpha)
   } else {
     result.modalAlpha = 1
   }
 
   // Reconciliation for popoverAlpha (defaults to 1 for readability):
   if (typeof source.popoverAlpha === 'number' && Number.isFinite(source.popoverAlpha)) {
-    result.popoverAlpha = Math.min(1, Math.max(0, source.popoverAlpha))
+    result.popoverAlpha = clampZeroSafe(source.popoverAlpha)
   } else {
     result.popoverAlpha = 1
   }

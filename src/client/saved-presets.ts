@@ -53,6 +53,7 @@ export interface SavedPresetsEnvelope {
 }
 
 const MAX_DELETED_TOMBSTONES = 50
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 const DEFAULT_VISUAL_SETTINGS: AppearanceVisualSettings = buildSnapshotObject(DEFAULT_SETTINGS).appearance
 
 let cachedEnvelope: SavedPresetsEnvelope = { version: 1, items: [] }
@@ -119,7 +120,7 @@ function sanitizeDeletedMap(raw: unknown): Record<string, number> | undefined {
   const entries: Array<[string, number]> = []
   for (const [id, ts] of Object.entries(raw)) {
     if (id.trim().length === 0) continue
-    if (id === '__proto__' || id === 'constructor' || id === 'prototype') continue
+    if (FORBIDDEN_KEYS.has(id)) continue
     if (typeof ts !== 'number' || !Number.isFinite(ts)) continue
     entries.push([id, ts])
   }
@@ -157,7 +158,7 @@ function sanitizePresetEntries(raw: unknown): SavedPreset[] {
       updatedAt?: unknown
       snapshot?: unknown
     }
-    if (typeof record.id !== 'string' || record.id.trim().length === 0) continue
+    if (typeof record.id !== 'string' || record.id.trim().length === 0 || FORBIDDEN_KEYS.has(record.id)) continue
     if (typeof record.name !== 'string') continue
     const name = normalizePresetName(record.name)
     if (name.length === 0) continue
@@ -211,7 +212,7 @@ export function mergeSavedPresetEnvelopes(
     if (!source) continue
     for (const [id, ts] of Object.entries(source)) {
       if (id.trim().length === 0) continue
-      if (id === '__proto__' || id === 'constructor' || id === 'prototype') continue
+      if (FORBIDDEN_KEYS.has(id)) continue
       if (typeof ts !== 'number' || !Number.isFinite(ts)) continue
       const prev = deletedMap.get(id)
       if (prev === undefined || ts > prev) {

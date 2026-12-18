@@ -436,4 +436,40 @@ describe('sanitizeSettings', () => {
     expect(v2ExplicitImageDark.scrim).toBe(0.4)
     expect(v2ExplicitImageDark.schemaVersion).toBe(2)
   })
+
+  it('normalizes negative zero (-0) numeric fields to +0', () => {
+    const sanitized = sanitizeSettings({
+      backgroundOpacity: -0,
+      backgroundBlur: -0,
+      scrim: -0,
+      surfaceAlpha: -0,
+      glassBlur: -0,
+      emphasisAlpha: -0,
+      inputAlpha: -0,
+      codeAlpha: -0,
+      sidebarAlpha: -0,
+      modalAlpha: -0,
+      popoverAlpha: -0,
+      backgroundPositionX: -0,
+      backgroundPositionY: -0,
+    })
+
+    for (const field of [
+      'backgroundOpacity',
+      'backgroundBlur',
+      'scrim',
+      'surfaceAlpha',
+      'glassBlur',
+      'emphasisAlpha',
+      'inputAlpha',
+      'codeAlpha',
+      'sidebarAlpha',
+      'modalAlpha',
+      'popoverAlpha',
+      'backgroundPositionX',
+      'backgroundPositionY',
+    ] as const) {
+      expect(Object.is(sanitized[field], 0)).toBe(true)
+    }
+  })
 })

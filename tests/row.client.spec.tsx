@@ -12,16 +12,19 @@ import {
 import { buildSnapshotObject, MATERIAL_PRESETS } from '../src/client/color-scheme.ts'
 import { loadSavedPresets, MAX_PRESET_NAME_LENGTH, SAVED_PRESETS_KEY } from '../src/client/saved-presets.ts'
 import { createAppearanceRowStore } from '../src/client/settings-store.ts'
+import { prepareImage } from '../src/client/image.ts'
 import { deleteVideo, saveVideo } from '../src/client/video-store.ts'
 import type { AppearanceRole, AppearanceSettingsPatch, ThemeMode } from '../src/appearance-settings.ts'
 // Pulls the settings.appearance LocaleNamespaceMap augmentation into the program.
 import type {} from '../src/client/index.ts'
 
-vi.mock('../src/client/image.ts', () => ({
-  ACCEPTED_IMAGE_TYPES: ['image/jpeg', 'image/png', 'image/webp'],
-  MAX_INPUT_BYTES: 200 * 1024 * 1024,
-  prepareImage: vi.fn(async () => ({ blob: new Blob(['x'], { type: 'image/png' }), imageDark: true, accent: null })),
-}))
+vi.mock('../src/client/image.ts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/client/image.ts')>()
+  return {
+    ...actual,
+    prepareImage: vi.fn(async () => ({ blob: new Blob(['x'], { type: 'image/png' }), imageDark: true, accent: null })),
+  }
+})
 
 vi.mock('../src/client/image-store.ts', () => ({
   saveImage: vi.fn(async () => 'img-key-1'),
@@ -994,5 +997,48 @@ describe('AppearanceCustomizerRow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete preset: Saved OK' }))
     expect(screen.getByRole('alert').textContent).toBe('Could not save preset to browser storage (quota or privacy mode restriction)')
     expect(screen.getByRole('button', { name: 'Saved OK' })).toBeDefined()
+  })
+
+  it('applyWallpaperPalette reads live settings across await and does not call set(preset, custom) when setModeRole exists', async () => {
+    let resolvePrepare!: (value: { blob: Blob; imageDark: boolean; accent: string | null }) => void
+    vi.mocked(prepareImage).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolvePrepare = resolve
+        }),
+    )
+
+    const b = mount()
+    const imageInput = document.querySelector('input[accept^="image/jpeg"]')
+    if (!(imageInput instanceof HTMLInputElement)) throw new Error('missing image input')
+    const file = new File(['x'], 'daylight.png', { type: 'image/png' })
+    Object.defineProperty(imageInput, 'files', { value: [file], configurable: true })
+
+    fireEvent.change(imageInput)
+
+    // Mutate light.panel + dark.preset while prepareImage is still awaiting
+    act(() => {
+      b.store.actions.patch({
+        light: { ...b.store.getSnapshot().settings.light, panel: '#f0f0f0', preset: 'custom' },
+        dark: { ...b.store.getSnapshot().settings.dark, preset: 'midnight' },
+      })
+    })
+
+    await act(async () => {
+      resolvePrepare({
+        blob: new Blob(['x'], { type: 'image/png' }),
+        imageDark: false,
+        accent: '#336699',
+      })
+      await new Promise((resolve) => { setTimeout(resolve, 0) })
+    })
+
+    expect(b.setImage).toHaveBeenCalledWith({ url: 'img-key-1', imageDark: false })
+    expect(b.setModeRole).toHaveBeenCalledWith('light', 'accent', '#336699')
+    expect(b.setModeRole).toHaveBeenCalledWith('light', 'background', expect.any(String))
+    // Pre-await panel was '', post-await panel is '#f0f0f0': live settingsRef must prevent overwriting it
+    expect(b.setModeRole).not.toHaveBeenCalledWith('light', 'panel', expect.anything())
+    // set('preset', 'custom') must NOT fire when setModeRole is present so opposite mode preset stays intact
+    expect(b.set).not.toHaveBeenCalledWith('preset', 'custom')
   })
 })

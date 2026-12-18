@@ -2,6 +2,7 @@
 /** Saved user appearance presets: persistence, sanitization, caps, LWW sync, and quota rollback. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type AppearanceSettings } from '../src/appearance-settings.ts'
+import { buildSnapshotObject } from '../src/client/color-scheme.ts'
 import {
   MAX_PRESET_NAME_LENGTH,
   MAX_SAVED_PRESETS,
@@ -372,6 +373,39 @@ describe('saved-presets', () => {
     vi.stubGlobal('window', undefined)
     const noopUnsub = subscribeSavedPresets(onChange)
     expect(() => { noopUnsub() }).not.toThrow()
+  })
+
+  it('drops __proto__, constructor, and prototype entries and deleted keys from parsed JSON payloads', () => {
+    const validSnap = buildSnapshotObject(full({ accent: '#123456' }))
+    const snapJson = JSON.stringify(validSnap)
+
+    const rawPayload =
+      `{"version":1,"items":[` +
+      `{"id":"__proto__","name":"Proto Preset","updatedAt":1700000000001,"snapshot":${snapJson}},` +
+      `{"id":"constructor","name":"Ctor Preset","updatedAt":1700000000002,"snapshot":${snapJson}},` +
+      `{"id":"prototype","name":"Prototype Preset","updatedAt":1700000000003,"snapshot":${snapJson}},` +
+      `{"id":"safe-1","name":"Keep Me","updatedAt":1700000000004,"snapshot":${snapJson}}` +
+      `],"deleted":{"__proto__":9999999999999,"constructor":9999999999999,"prototype":9999999999999,"safe-deleted":1700000000005}}`
+    const parsedList = JSON.parse(rawPayload) as unknown
+
+    const sanitized = sanitizeSavedPresets(parsedList)
+    expect(sanitized.map((item) => item.id)).toEqual(['safe-1'])
+
+    localStorage.setItem(SAVED_PRESETS_KEY, rawPayload)
+
+    const loaded = loadSavedPresets()
+    expect(loaded.map((item) => item.id)).toEqual(['safe-1'])
+
+    const rawStored = localStorage.getItem(SAVED_PRESETS_KEY) ?? ''
+    expect(rawStored).not.toContain('"__proto__":"')
+    const merged = mergeSavedPresetEnvelopes(
+      { version: 1, items: loaded, deleted: { 'safe-deleted': 1700000000005 } },
+      JSON.parse(rawPayload) as SavedPresetsEnvelope,
+    )
+    expect(Object.hasOwn(merged.deleted ?? {}, '__proto__')).toBe(false)
+    expect(Object.hasOwn(merged.deleted ?? {}, 'constructor')).toBe(false)
+    expect(Object.hasOwn(merged.deleted ?? {}, 'prototype')).toBe(false)
+    expect(merged.deleted).toEqual({ 'safe-deleted': 1700000000005 })
   })
 })
 
