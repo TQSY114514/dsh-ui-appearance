@@ -39,7 +39,7 @@ DeepSeek Harness 精细化外观自定义插件 —— 不局限于固定预设�
 
 **主题颜色** —— 6 个核心颜色角色：主色、背景色、面板色、输入框色、文字色、边框色。每个角色支持原生取色器与 HEX 精确输入，全局色彩严格遵循**所见即所得**（不隐式篡改你手选的文字色）；主操作按钮、文字选区高亮、键盘焦点环跟随主色，用户消息气泡跟随面板色，并在局部实心/半透明表面自动做可读性对比度兜底。
 
-**壁纸与视频背景（最高 200MB）** —— 支持上传或拖拽图片（JPG / PNG / WebP / GIF），或**粘贴 URL 一键加载**（自动按扩展名分流，支持 CORS 友好直链）。原画质通过 IndexedDB Blob 存储（零额外堆内存复制，不占 localStorage 配额；超 4096px 等比缩边，限内 GIF 保留动效）。上传时自动采样平均亮度，并基于 **OKLCH 感知色彩空间**智能提取主色与衍生协调色阶（`sampleAccentColor` / `derivePalette`），跨色相感知亮度一致。支持原生流式硬解**动态视频背景**（MP4 / WebM，静音循环播放，最高 200MB），并提供**壁纸适配（铺满裁剪 `cover` / 完整显示 `contain`）与 3×3 九宫格焦点定位**，防止人物或主体被边缘裁剪。
+**壁纸与视频背景（最高 200MB）** —— 支持上传或拖拽图片（JPG / PNG / WebP / GIF / AVIF），或**粘贴 URL 一键加载**（自动按扩展名分流，支持 CORS 友好直链）。原画质通过 IndexedDB Blob 存储（零额外堆内存复制，不占 localStorage 配额；超 4096px 等比缩边，限内 GIF 保留动效）。上传时自动采样平均亮度，并基于 **OKLCH 感知色彩空间**智能提取主色与衍生协调色阶（`sampleAccentColor` / `derivePalette`），跨色相感知亮度一致。支持原生流式硬解**动态视频背景**（MP4 / WebM，静音循环播放，最高 200MB），并提供**壁纸适配（铺满裁剪 `cover` / 完整显示 `contain`）与 3×3 九宫格焦点定位**，防止人物或主体被边缘裁剪。
 
 **毛玻璃与多维独立半透明机制** —— **主面板、侧边栏、设置与弹窗、菜单与浮层、输入框、代码块**均拥有独立的 0%~100% 连续不透明度滑块，互不干扰（彻底解决主面板全透时设置弹窗或下拉菜单/浮窗看不清字的问题）；内置 **3 款表面材质快捷预设（实底 / 磨砂 / 清透）** 一键切换透明度与毛玻璃组合。**毛玻璃强度（`glassBlur`）与背景模糊（`backgroundBlur`）完全解耦**：背景模糊仅作用于底层壁纸/视频，而毛玻璃精准作用于侧边栏、输入框、斜杠命令（`/`）浮层、下拉菜单与浮窗、消息气泡、代码块、设置弹窗及弹窗外围遮罩。支持**低功耗模式（自动 / 开启 / 关闭）**，开启后一键关闭毛玻璃与背景模糊并定格视频首帧。行内代码等强调字保留低透明度主色相，配合「强调字浓度」滑块精细微调；中性控件与菜单项 hover / 选中状态同步烘焙对应透明度，鼠标悬停平滑自然，绝不闪现死白/死黑的实心水泥块（解决 `hover snapped opaque`）。
 
@@ -47,7 +47,7 @@ DeepSeek Harness 精细化外观自定义插件 —— 不局限于固定预设�
 
 **双模式专属预设** —— 浅色 5 款专属预设（晨曦、云天、薄荷、樱粉、雅灰）+ 深色 6 款经典预设（默认、午夜、海洋、森林、玫瑰、单色），一键应用并支持自由微调。
 
-**v2 完整配置快照与本地命名预设** —— 支持一键导出 **v2 完整视觉快照 JSON**（含双模式调色盘、双向遮罩、壁纸适配/焦点、6 路表面透明度、毛玻璃与低功耗模式；自动兼容早期 v1 配色方案，不含本地媒体与总开关状态）至剪贴板分享；并内置**本地命名预设**（保存于浏览器 `localStorage`，最多 20 套，支持保存、覆盖更新、删除与跨标签页同步，切换时保留当前壁纸/视频与总开关）。
+**v2 完整配置快照与本地命名预设** —— 支持一键导出 **v2 完整视觉快照 JSON**（含双模式调色盘、双向遮罩、壁纸适配/焦点、6 路表面透明度、毛玻璃与低功耗模式；自动兼容早期 v1 配色方案，不含本地媒体与总开关状态）至剪贴板分享；并内置**本地命名预设**（保存于浏览器 `localStorage`，最多 20 套，支持保存、覆盖更新、删除与跨标签页同步，满额时拒绝新建而不会静默淘汰已有预设，切换时保留当前壁纸/视频与总开关）。
 
 所有修改实时生效，无需刷新，无需保存。
 
@@ -121,7 +121,7 @@ dsh plugin --profile <name> add file:<克隆到的本地路径>
 | **组件级毛玻璃与边缘抗虚** | 背景模糊采用底层画布 `filter: blur` 配合 `inset: -48px` 外扩延伸，彻底消除屏幕四周半透明羽化白边；毛玻璃强度（`glassBlur`）则解耦为组件级 `backdrop-filter`，并在侧边栏（`[class*="_sidebarCol"]::before`）与输入框卡片（`[data-composer-card]::before`）采用伪元素隔离技术，既不捕获 Windows 桌面端 `position: fixed` 标题栏按钮，也不形成 CSS Backdrop Root 裁剪斜杠命令（`/`）浮层 |
 | **交互悬停闭环** | 中性控件与操作按钮的 Hover 态 Token（`--dsw-alias-interactive-bg-hover` 及 `-solid`）在半透明模式下同步烘焙当前透明度，保持悬停微调明暗（10%~15%）的同时严格透出背景，杜绝鼠标滑过按钮闪烁成实心水泥块（避免 `hover snapped opaque`） |
 | **视频原生硬解** | 基于 Chromium 原生硬件加速流式解码，静音循环播放。视频文件通过 IndexedDB Blob 引用直存（最高 200MB），不经 Base64 编码，零额外堆内存复制 |
-| **快照、本地预设与清理** | 外观配置存入 `localStorage`（`dsh-ui-appearance.settings`），本地命名预设以校验后的 v2 快照封包存入 `dsh-ui-appearance.saved-presets`（最多 20 套，排除媒体键与总开关，并处理配额错误提示），二者均通过 `storage` 事件跨标签页实时同步；`color-scheme.ts` 支持 v2 完整快照导入导出及 v1 配色兼容。图片与视频存入 `IndexedDB`，更换媒体或“恢复全部默认”时自动执行 Blob 垃圾回收（`deleteImage` / `deleteVideo`），绝不产生孤儿文件残留 |
+| **快照、本地预设与清理** | 外观配置存入 `localStorage`（`dsh-ui-appearance.settings`），本地命名预设以校验后的 v2 快照封包存入 `dsh-ui-appearance.saved-presets`（最多 20 套，满额拒绝新建不误删旧项，排除媒体键与总开关，并处理配额错误提示），二者均通过 `storage` 事件跨标签页实时同步；`color-scheme.ts` 支持 v2 完整快照导入导出及 v1 配色兼容。图片与视频存入 `IndexedDB`，更换、移除或“恢复全部默认”时由 `src/client/index.ts` 在设置成功持久化后再延迟回收旧 Blob（避免写库失败产生悬空引用） |
 
 ## 兼容性与限制
 
@@ -163,7 +163,7 @@ dsh plugin --profile <name> add file:<克隆到的本地路径>
   - **跨域与防盗链（CORS）**：由于浏览器安全沙箱限制，粘贴的 URL 所属服务器必须允许跨域访问（携带 CORS 请求头）且未开启严格防盗链。若遇到受限链接，建议直接将图片或视频下载到本地后拖拽上传（本地文件直接走 IndexedDB，原画质存储且无网络依赖）。
 
 - **Q: 重置设置或频繁更换视频，会不会导致磁盘空间被垃圾文件占满？**
-  - **完全不会**。本插件拥有严密的生命周期管理机制：在用户更换新壁纸/视频、或者在设置面板点击「恢复全部默认」时，代码会立即主动调用 `deleteImage` 与 `deleteVideo` 清理 IndexedDB 中的旧 Blob 记录，绝不会残留孤儿文件。
+  - **不会**。在更换新壁纸/视频、移除媒体或点击「恢复全部默认」时，插件会把旧记录加入待清理队列，并在新设置成功写入 `localStorage` 后统一调用 `deleteImage` / `deleteVideo` 清理 IndexedDB 中的旧 Blob 记录（写库失败时保留旧文件，避免产生悬空引用）。
 
 - **Q: 我的外观配置保存在哪里？如何备份与跨设备迁移？**
   - 设置数据与本地命名预设保存在浏览器的 `localStorage` 中，图片与视频本体保存在 `IndexedDB` 中。
@@ -199,16 +199,21 @@ src/
     └── AppearanceCustomizerRow.tsx + .module.css   # 设置行 UI
 scripts/
 ├── verify-pack.ts            # 打包产物、ESM 导入与 CJS 沙箱导出校验
-└── check-host-drift.ts       # 宿主 CSS 类名与 token 漂移巡检
+├── check-host-drift.ts       # 宿主 CSS 类名与 token 漂移巡检
+└── node-types.d.ts           # 工程脚本 Node 类型声明
 tests/                        # 测试(`pnpm test` 独立运行,@deepseek-ai 运行时以 tests/stubs 桩替代)
+└── browser/css-regression.browser.spec.ts  # Playwright Chromium CSS 级联与对比度回归
 types/client.d.ts             # 手写 client 半部类型声明
 cordis.patch.yml              # bundle patch
 tsdown.standalone.config.ts   # 自包含构建
+tsconfig.json                 # 源码与测试 TypeScript 配置(浏览器侧)
+tsconfig.scripts.json         # 工程脚本 TypeScript 配置(Node 侧隔离)
 vitest.config.ts              # 独立测试配置(alias 指向 tests/stubs)
+vitest.browser.config.ts      # Chromium 浏览器回归测试配置
 lib/                          # 构建产物
 ```
 
-`@deepseek-ai/*` 依赖全部为 optional peer，运行期由宿主提供；唯一运行时依赖是 `clsx`。全部 `vitest` 单元测试、`pnpm verify:pack` 产物校验与 Playwright Chromium 真实浏览器回归测试全绿（独立仓库可独立运行）。
+`@deepseek-ai/*` 依赖全部为 optional peer，运行期由宿主提供；唯一运行时依赖是 `clsx`。`pnpm lint`、`pnpm typecheck`、`pnpm prepare`、`pnpm verify:pack`、`pnpm test` 与 `pnpm test:browser` 均在仓库内独立运行并通过（另提供可选的 `pnpm check:host-drift`）。
 
 ## License
 

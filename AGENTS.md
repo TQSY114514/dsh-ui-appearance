@@ -17,21 +17,25 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
 
 ## Architecture map
 
-- **入口** `src/index.ts`：插件装配——注册主题扩展点与设置插槽。
-- **配置模型** `src/appearance-settings.ts`：外观设置 Schema、默认值与持久化清洗校验（`sanitizeSettings`）。
+- **入口** `src/index.ts`：插件装配——导出 Host 半部（零运行时依赖）。
+- **配置模型** `src/appearance-settings.ts`：外观设置 Schema、默认值、数值边界（`NUMERIC_BOUNDS` / `clampZeroSafe`）与持久化清洗校验（`sanitizeSettings`）。
 - **客户端运行时** `src/client/`（注入 Host 浏览器侧）：
+  - `index.ts`：`apply()` 注册 `settings.section`（兼容旧宿主 `settings.general.item` 回退）、`localStorage` 持久化、跨标签同步与延迟媒体 GC。
   - `AppearanceCustomizerRow.tsx` + `.module.css`：设置面板 UI。
   - `tokens.ts`：`--dsw-*` token 系统覆写（颜色/透明/毛玻璃的核心）。
   - `applier.ts`：把设置应用到 CSS 变量与局部作用域样式。
+  - `host-selectors.ts`：宿主与兼容第三方皮肤 DOM 选择器清单。
   - `color.ts` / `color-scheme.ts`：OKLCH 感知色域转换、颜色角计算、深浅色模式适配、v1/v2 配置快照与材质预设。
   - `blob-db.ts` / `image-store.ts` / `video-store.ts`：图片与视频背景 IndexedDB Blob 存储（上限 200MB，避开 localStorage 配额）。
   - `image.ts` / `url-load.ts`：图片上传预处理、URL 加载分流（按扩展名）。
   - `settings-store.ts` / `saved-presets.ts`：设置持久化、状态同步与本地命名预设（localStorage）。
   - `locales.ts`：多语言文案。
 - **invariant** `src/invariant.ts`：插件前置条件/一致性检查（运行时断言）。
+- **工程脚本** `scripts/`（由 `tsconfig.scripts.json` 独立做 Node 类型检查）：`verify-pack.ts`（发布包/ESM/CJS 校验）、`check-host-drift.ts`（宿主类名与 token 漂移巡检）、`node-types.d.ts`。
+- **测试** `tests/`：Vitest 单元/组件测试 + `tests/browser/css-regression.browser.spec.ts`（Playwright Chromium 级联与对比度回归）。
 - **构建产物** `lib/`：编译输出（`lib/index.js` + `.d.ts`，`files` 字段只发布 `lib/`、`assets/icon.svg` 与 `cordis.patch.yml`）。
 - **宿主注入声明**：`package.json` 的 `dsh.client.inject` 列出所需 `@deepseek-ai/dsh-client-*` 运行时。
-- **文档** `docs/`：截图演示；`CHANGELOG.md`：版本演进；`CONTRIBUTING.md`：贡献指南与反 AI Slop 规范。
+- **文档** `docs/`：截图演示；`CHANGELOG.md`：版本演进；`CONTRIBUTING.md`：贡献指南与反 AI Slop 规范；`SECURITY.md`：漏洞披露策略。
 
 ## Hard rules
 
@@ -40,7 +44,7 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
 - **卸载必须可逆**：任何设置改动用完要能还原默认；持久化键与 CSS 变量不能污染宿主全局。
 - **`lib/` 是产物，不手改**：源码在 `src/`，编译输出 `lib/` 由构建生成；新导出必须同步补 `.d.ts`。
 - **CSS Modules**：组件样式用 `.module.css`，别用全局 class 名污染 Host 页面。
-- **媒体走 IndexedDB**：图片与视频（上限 200MB）全走 IndexedDB Blob 存储，不许进 localStorage（配额不够）；替换时同步清理旧记录。
+- **媒体走 IndexedDB**：图片与视频（上限 200MB）全走 IndexedDB Blob 存储，不许进 localStorage（配额不够）；旧记录统一在设置持久化成功后延迟清理，禁止在写库前提前删除。
 - **实时性**：所有调整实时生效、无需刷新、无需保存按钮——新增设置项要保持这个交互契约。
 - **UI 风格**：遵循 Host 的 `--dsw-*` 设计语言，视觉上融入而非突兀；见 `src/client/*.module.css` 既有写法。
 - **PR-first 流程铁律**：所有源码、测试与 CI 改动默认必须从 `main` 切出特性分支并提交 Pull Request（严格保留 [`.github/PULL_REQUEST_TEMPLATE.md`](./.github/PULL_REQUEST_TEMPLATE.md) 全部段落并贴出本地验证输出）。CI（`test` / `build` / `lint` / `browser-css`）与 CodeRabbit 通过只是必要条件，不是合并依据：合并前维护者必须独立读 diff、复跑验证、检查是否还有更干净的实现与遗留问题，未验证项显式标注；以上全部满足且用户明确同意后才合并；**禁止在未经用户明确指示的情况下直接向 `main` 推送代码改动**。`protect-main` 规则集为 Repository Admin 保留 `bypass` 权限，仅限维护者直推纯文档微调与合并后的发版元数据提交（`chore(release): vX.Y.Z`）。
@@ -55,9 +59,14 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
 - **视频解码与错误状态闭环（Issue #26）**：
   - 浏览器对不支持的编码（如 HEVC/H.265、部分 `.mov` 容器或特定音频轨）会触发 `<video>` 的 `onerror`，必须向上打通状态通道展示可自查提示，不可静默吞掉。
   - 清理视频（`key === ''`）时必须无条件重置错误状态（`reportVideoError(false)`），否则删除视频或切回壁纸后错误提示会永久常驻。
-- **大文件存储与清理**：
+- **大文件存储与延迟垃圾回收（PR #64）**：
   - 图片与视频上限均为 200MB，走 IndexedDB Blob 引用（`dsh-appearance-blobs`），零额外堆内存复制，播放由 Chromium 原生流式硬解。
-  - 更换媒体或重置全部设置（`resetAll`）时必须显式清理 IndexedDB 旧记录（`deleteImage` / `deleteVideo`），绝不能只把 settings 字段置空，避免无感磁盘膨胀与孤儿 Blob 滞留。
+  - 旧媒体删除统一集中到 `src/client/index.ts` 的 `queueImageDelete` / `queueVideoDelete` / `flushPendingMediaDeletes`：仅当 `commit()` 中 `localStorage.setItem()` 成功后才删除，避免配额失败时留下悬空键；`setVideo(null)` 负责回收旧视频（UI 层不直调 `deleteVideo`），`applyPatch` 不删除外部传入但未持有的新键。
+- **设置分区回退、总开关与低功耗模式（PR #64）**：
+  - 优先注册 `settings.section`，仅在旧宿主缺少该插槽时一次性回退到 `settings.general.item`；`ctx.locale.bind` 与翻译调用须包裹 `try/catch` 回退内置文案，避免宿主异常拖垮注册。
+  - `lowPowerMode`（`auto` / `on` / `off`）关闭模糊并定格视频首帧，与 `document.hidden` 暂停逻辑正交；`defaultLightBase` 必须受 `hasMedia && value.imageDark` 约束，避免无壁纸时残留 `imageDark: true` 误翻浅色底色。
+  - 当仅定制 `text` 而 `accent` 仍为宿主默认时，插件自身的开关滑块与徽标必须读取挂在 `body` 上的 `--dsw-appearance-brand-on-ink`，不能直接依赖会被覆写的 `--dsw-alias-label-primary-foreground`。
+  - 工程脚本的 Node 类型声明集中在 `scripts/node-types.d.ts` + `tsconfig.scripts.json`，严禁混入浏览器侧 `tsconfig.json`。
 - **交互悬停与半透明烘焙闭环（Hover 机制）**：
   - **不透明模式（`surfaceAlpha === 1`）**：组件悬停保持为静态 hex 色（如 `#f1f3f5` / `#353638` 或 panel 派生的轻微高亮阶），不引入 `rgba`，保持纯色界面的实心质感。
   - **半透明模式（`surfaceAlpha < 1`）**：所有交互悬停（`--dsw-alias-interactive-bg-hover`、`--dsw-alias-interactive-bg-hover-solid` 及按钮悬停）必须通过 `withAlpha(color, surfaceAlpha/inputAlpha)` 烘焙对应的 alpha。
@@ -65,6 +74,11 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
 - **壁纸色板深浅模式自适应（`derivePalette`）**：
   - 自动提取壁纸主色派生周边角色（背景、面板、输入框、边框）时，必须传入壁纸明暗标志 `isDark`。
   - 校准后的 OKLCH 感知亮度阶梯为：暗色模式 `0.19` / `0.24` / `0.29` / `0.40`（`background` / `panel` / `input` / `border`）；浅色模式 `0.985` / `0.955` / `#ffffff` / `0.895`（替代旧 HSL 数值以保证跨色相感知亮度一致）。严禁把暗夜色板写入浅色模式导致黑底黑字对比度崩溃，也注意保持 `image.ts` 现有 OKLCH 阶梯不退回 `0.10` 以免暗成 `#030303`。
+  - `applyWallpaperPalette` 跨 `await` 后必须读取实时 `settingsRef` 避免覆盖用户并行编辑，且存在 `setModeRole` 时不得再调用 `set('preset', 'custom')` 污染对侧模式。
+- **双向遮罩、快照 v1/v2 与本地命名预设（PR #65）**：
+  - `scrim` 为 `-1..1`（负值压暗、正值提亮），所有数值边界统一经 `NUMERIC_BOUNDS` 与 `clampZeroSafe` 归一 `-0` → `0`。
+  - `applyPatch` 仅在显式把模式角色清空为 `''`（且未在顶层传入该角色）、且合并后双模式均为 `''` 时同步清空旧顶层镜像；导入逻辑向 `applySnapshotPayload` 透传 `version`，为含空 `light`/`dark` 段的 v1 文件保留顶层 `colors` 回退，同时保持 v2 单模式隔离。
+  - `saved-presets.ts` 对解析键执行 `FORBIDDEN_KEYS`（`__proto__`、`constructor`、`prototype`）过滤；持久化层在 `saveNamedPreset` 内强制校验 `MAX_SAVED_PRESETS`（20），满额拒绝新名称而绝不静默淘汰最旧预设（同名覆盖仍允许）；通过 `hasUnpersistedLocal` 让重挂载的 `loadSavedPresets()` 直接采用存储端状态，避免墓碑被 50 条窗口挤出后复活已删除预设。
 - **组件级毛玻璃与 CSS Backdrop Root / SlotOutlet 陷阱（v0.1.24–v0.1.25）**：
   - **禁止直接给侧边栏容器或输入框卡片本体挂 `backdrop-filter`**：
     - 侧边栏（`[class*="_sidebarCol"]`）内含 Windows 桌面端的 `position: fixed` 标题栏按钮，直接挂 `backdrop-filter` 会生成 fixed 包含块把按钮锁死在侧边栏内；且宿主 `SlotOutlet` 会包裹一层 `<div data-slot="sidebar" style="display: contents">`，必须用 `[class*="_sidebarCol"]::before` 承载毛玻璃，并用 `> :not([data-slot]), > [data-slot] > *` 穿透 `display: contents` 提升内容层级并打孔 `SidebarRoot` 重复底色。
@@ -88,17 +102,19 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
 ## Before changing X, read Y
 
 - 改颜色/主题 → `src/client/tokens.ts` + `color.ts` + `color-scheme.ts`。
-- 改设置面板 UI → `AppearanceCustomizerRow.tsx` + `settings-store.ts`。
+- 改设置面板 UI → `AppearanceCustomizerRow.tsx` + `settings-store.ts` + `saved-presets.ts`。
+- 改宿主选择器 / 兼容皮肤 → `src/client/host-selectors.ts` + `pnpm check:host-drift`。
 - 改壁纸/视频 → `image.ts` + `url-load.ts` + `video-store.ts`。
 - 改文案 → `locales.ts`。
 - 改导出面 → `src/index.ts` + `package.json` `exports` + `lib/index.d.ts`。
 
 ## Verification
 
-- `pnpm lint`（Biome 静态检查，已启用 `--error-on-warnings` 零警告门禁；升级 `@biomejs/biome` 后需同步更新 `biome.json` 的 `$schema`）、`pnpm typecheck` 零错误（`tsc --noEmit`，覆盖 `src/`、`tests/` 与 `types/` 宿主类型桩）。
+- `pnpm lint`（Biome 静态检查，已启用 `--error-on-warnings` 零警告门禁；升级 `@biomejs/biome` 后需同步更新 `biome.json` 的 `$schema`）、`pnpm typecheck` 零错误（同时检查 `tsconfig.json` 与 `tsconfig.scripts.json`）。
 - `pnpm prepare && pnpm verify:pack` 构建并通过发布包产物、ESM 导入与 CJS 沙箱导出校验（`pnpm pack --dry-run`）。
 - 首次运行浏览器测试前执行 `pnpm exec playwright-core install chromium`（Linux 缺少系统依赖时改用 `pnpm exec playwright-core install --with-deps chromium`）。
 - `pnpm test` 全绿（Node 25/26 下需挂 `NODE_OPTIONS=--no-experimental-webstorage`），`pnpm test:browser` 在真实 Chromium 中通过 CSS 级联与对比度回归验证。
+- 可选：`pnpm check:host-drift` 检查本地安装的宿主 / 第三方皮肤 CSS 类名与 token 是否漂移。
 - `dsh plugin --profile <name> add .` 端到端安装可用（host 侧浏览器能加载）；卸载后界面完整恢复默认。
 
 - **发版闭环（用户指示发版时）**：① 所有源码、测试与 CI 改动先通过特性分支提交 PR，CI（`test` / `build` / `lint` / `browser-css`）与 CodeRabbit 通过、且完成维护者独立评审（见「Review gate」）后再合并至 `main` → ② 版本号与发布文档变更（更新 `package.json` `version`、`CHANGELOG.md`、`README.md` / `README.en.md` 中 `.\install.ps1 -Version` 并验证 `lint` / `typecheck` / `verify:pack` / `test` / `test:browser` 全绿）由管理员通过 `bypass` 直接提交 `chore(release): vX.Y.Z` 推送至 `main`（或经 PR 合入） → ③ 基于 `main` 打 tag `vX.Y.Z` 并推送 tag → ④ `npm publish` 并校验线上 `dist-tags` → ⑤ 创建 GitHub Release 并回复/关闭关联 Issue。
