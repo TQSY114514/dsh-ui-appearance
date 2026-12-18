@@ -20,7 +20,7 @@ import {
 import { formatHex, isHexColor, parseHex } from './color.ts'
 import { ACCEPTED_IMAGE_TYPES, derivePalette, MAX_INPUT_BYTES, prepareImage } from './image.ts'
 import { getImage, saveImage } from './image-store.ts'
-import { ACCEPTED_VIDEO_TYPES, deleteVideo, isVideoFile, MAX_VIDEO_BYTES, saveVideo } from './video-store.ts'
+import { ACCEPTED_VIDEO_TYPES, isVideoFile, MAX_VIDEO_BYTES, saveVideo } from './video-store.ts'
 import { classifyUrl, loadImageFromUrl, loadVideoFromUrl, urlToName, UrlLoadFailure, type UrlLoadError } from './url-load.ts'
 import { exportColorScheme, parseColorScheme } from './color-scheme.ts'
 import {
@@ -422,13 +422,8 @@ export function AppearanceCustomizerRow({
     }
     setVideoReading(true)
     try {
-      // Replacing a video must drop the previous IndexedDB record, or the
-      // store accumulates one entry per upload. Delete only after saving
-      // succeeds so quota/IDB errors never leave a dangling old key.
-      const oldKey = settings.backgroundVideo
       const key = await saveVideo(file, file.name)
       setVideo(key)
-      if (oldKey !== '' && oldKey !== key) void deleteVideo(oldKey)
     } catch {
       setVideoError('read')
     } finally {
@@ -437,7 +432,6 @@ export function AppearanceCustomizerRow({
   }
   const removeVideo = (): void => {
     clearBackgroundErrors()
-    if (settings.backgroundVideo !== '') void deleteVideo(settings.backgroundVideo)
     setVideo(null)
   }
   const loadFromUrl = async (): Promise<void> => {
@@ -448,11 +442,8 @@ export function AppearanceCustomizerRow({
     try {
       if (classifyUrl(url) === 'video') {
         const file = await loadVideoFromUrl(url)
-        // Replacing a video must drop the previous record only after save succeeds (same rule as uploads).
-        const oldKey = settings.backgroundVideo
         const key = await saveVideo(file, file.name)
         setVideo(key)
-        if (oldKey !== '' && oldKey !== key) void deleteVideo(oldKey)
       } else {
         const payload = await loadImageFromUrl(url)
         // Store by reference (same rule as uploads).

@@ -500,7 +500,7 @@ describe('AppearanceCustomizerRow', () => {
     expect(screen.getByText('Could not load that URL — check the network or the address')).toBeDefined()
   })
 
-  it('deletes the previous video only after saveVideo succeeds and setVideo is called', async () => {
+  it('delegates previous video cleanup to setVideo on upload and remove without calling deleteVideo directly', async () => {
     const b = mount()
     act(() => { b.store.actions.patch({ backgroundVideo: 'old-video-key' }) })
     const callOrder: string[] = []
@@ -510,9 +510,6 @@ describe('AppearanceCustomizerRow', () => {
     })
     b.setVideo.mockImplementationOnce(() => {
       callOrder.push('setVideo')
-    })
-    vi.mocked(deleteVideo).mockImplementationOnce(async () => {
-      callOrder.push('deleteVideo')
     })
 
     const input = document.querySelector('input[accept^="video/mp4"]')
@@ -525,8 +522,12 @@ describe('AppearanceCustomizerRow', () => {
     })
 
     expect(b.setVideo).toHaveBeenCalledWith('new-video-key')
-    expect(deleteVideo).toHaveBeenCalledWith('old-video-key')
-    expect(callOrder).toEqual(['saveVideo', 'setVideo', 'deleteVideo'])
+    expect(deleteVideo).not.toHaveBeenCalled()
+    expect(callOrder).toEqual(['saveVideo', 'setVideo'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove video' }))
+    expect(b.setVideo).toHaveBeenCalledWith(null)
+    expect(deleteVideo).not.toHaveBeenCalled()
   })
 
   it('clears videoError when loading a valid video URL and clears urlError on local upload', async () => {

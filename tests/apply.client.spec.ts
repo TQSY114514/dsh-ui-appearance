@@ -224,7 +224,7 @@ describe('apply write path (localStorage)', () => {
     del.mockClear()
     face.setVideo(null)
     expect(storedSettings()?.backgroundVideo).toBe('')
-    expect(del).not.toHaveBeenCalled()
+    expect(del).toHaveBeenCalledWith('key-b')
   })
 
   it('setting sidebarAlpha keeps sidebarOpaque in sync and preserves intermediate values', () => {
@@ -486,12 +486,12 @@ describe('apply write path (localStorage)', () => {
     expect(store.getSnapshot().settings.imageDark).toBe(true)
     expect(store.getSnapshot().settings.backgroundVideo).toBe('')
 
-    // 3. applyPatch providing both image and video prefers video and cleans up both discarded image keys
+    // 3. applyPatch providing both image and video prefers video and cleans up only the superseded persisted image
     delImage.mockClear()
     delVideo.mockClear()
     face.applyPatch!({ backgroundImage: 'img-both', backgroundVideo: 'vid-both', imageDark: true })
-    expect(delImage).toHaveBeenCalledWith('img-both')
     expect(delImage).toHaveBeenCalledWith('img-2')
+    expect(delImage).not.toHaveBeenCalledWith('img-both')
     expect(store.getSnapshot().settings.backgroundVideo).toBe('vid-both')
     expect(store.getSnapshot().settings.backgroundImage).toBe('')
     expect(store.getSnapshot().settings.imageDark).toBe(false)
@@ -692,7 +692,23 @@ describe('apply write path (localStorage)', () => {
     delImage2.mockClear()
     delVideo2.mockClear()
 
-    // 3. applyPatch and resetAll under quota error defer deletes until next commit succeeds
+    // 3. setVideo(null) under quota error defers delete until next commit succeeds
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: '', backgroundVideo: 'vid-clear-1' }),
+    )
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+    const clearQuotaSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError')
+    })
+    face.setVideo(null)
+    expect(delVideo2).not.toHaveBeenCalled()
+    clearQuotaSpy.mockRestore()
+    face.set('glassBlur', 9)
+    expect(delVideo2).toHaveBeenCalledWith('vid-clear-1')
+    delVideo2.mockClear()
+
+    // 4. applyPatch (including unowned incoming backgroundImage) and resetAll defer deletes until persist succeeds
     localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: 'img-4', backgroundVideo: 'vid-4' }),
@@ -701,7 +717,7 @@ describe('apply write path (localStorage)', () => {
     const quotaSpy = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new Error('QuotaExceededError')
     })
-    face.applyPatch!({ backgroundImage: 'img-5', backgroundVideo: '' })
+    face.applyPatch!({ backgroundImage: 'img-unowned', backgroundVideo: 'vid-new' })
     expect(delImage2).not.toHaveBeenCalled()
     expect(delVideo2).not.toHaveBeenCalled()
 
@@ -712,8 +728,9 @@ describe('apply write path (localStorage)', () => {
     quotaSpy.mockRestore()
     face.set('surfaceAlpha', 0.9)
     expect(delImage2).toHaveBeenCalledWith('img-4')
-    expect(delImage2).toHaveBeenCalledWith('img-5')
+    expect(delImage2).not.toHaveBeenCalledWith('img-unowned')
     expect(delVideo2).toHaveBeenCalledWith('vid-4')
+    expect(delVideo2).toHaveBeenCalledWith('vid-new')
   })
 
   it('retains a queued media key if restored by another tab before persistence succeeds', () => {

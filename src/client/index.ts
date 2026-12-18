@@ -360,9 +360,6 @@ export function apply(ctx: ClientContext): void {
     }
     const next = sanitizeSettings(merged, current)
     if ('backgroundVideo' in definedPartial && next.backgroundVideo !== '') {
-      if (next.backgroundImage !== '' && !next.backgroundImage.startsWith('data:') && next.backgroundImage !== prevImage) {
-        void deleteImage(next.backgroundImage)
-      }
       next.backgroundImage = ''
       next.imageDark = false
     } else if ('backgroundImage' in definedPartial) {
@@ -425,13 +422,14 @@ export function apply(ctx: ClientContext): void {
   }
   const setVideo = (key: string | null): void => {
     syncLatestStoredBase()
-    // A replacement supersedes the previous record; queue cleanup until
-    // settings persist so storage quota failures never orphan saved settings.
-    if (key !== null && key !== current.backgroundVideo && current.backgroundVideo !== '') {
+    // A replacement or clear supersedes the previous record; queue cleanup
+    // until settings persist so storage quota failures never orphan saved settings.
+    const nextKey = key ?? ''
+    if (current.backgroundVideo !== '' && current.backgroundVideo !== nextKey) {
       queueVideoDelete(current.backgroundVideo)
     }
     const patch = { ...current }
-    patch.backgroundVideo = key ?? ''
+    patch.backgroundVideo = nextKey
     // Image and video backgrounds are mutually exclusive. Dropping the image
     // also queues its IndexedDB record cleanup (inline data URLs need none).
     if (key !== null) {
