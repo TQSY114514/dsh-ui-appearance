@@ -39,7 +39,7 @@ Latest official Desktop screenshot (community shots kept above):
 
 **Theme Colors** — 6 core color roles: accent, background, panel, input, text, border. Each role features a native color picker and precise HEX input with **WYSIWYG global color fidelity** (your chosen text color is never implicitly overwritten); primary action buttons, text selection highlights, and keyboard focus rings follow the accent color, while user message bubbles follow the panel color with smart local contrast guardrails.
 
-**Wallpaper & Video Backgrounds (Up to 200MB)** — Upload or drag in images (JPG / PNG / WebP / GIF), or **paste a URL to load in one click** (auto-routed by extension; works with CORS-friendly hosts). Stored directly as IndexedDB Blobs (zero heap memory duplication, free from localStorage quota; images over 4096px are proportionally downscaled, GIF animations preserved). Brightness is sampled on upload, and an **OKLCH perceptual palette** (`sampleAccentColor` / `derivePalette`) is derived automatically for uniform perceived lightness across hues. Supports hardware-accelerated **dynamic video backgrounds** (MP4 / WebM, muted loop playback, up to 200MB), along with **wallpaper fit (`cover` / `contain`) and a 3×3 focal point alignment grid** to keep subjects framed cleanly.
+**Wallpaper & Video Backgrounds (Up to 200MB)** — Upload or drag in images (JPG / PNG / WebP / GIF / AVIF), or **paste a URL to load in one click** (auto-routed by extension; works with CORS-friendly hosts). Stored directly as IndexedDB Blobs (zero heap memory duplication, free from localStorage quota; images over 4096px are proportionally downscaled, GIF animations preserved). Brightness is sampled on upload, and an **OKLCH perceptual palette** (`sampleAccentColor` / `derivePalette`) is derived automatically for uniform perceived lightness across hues. Supports hardware-accelerated **dynamic video backgrounds** (MP4 / WebM, muted loop playback, up to 200MB), along with **wallpaper fit (`cover` / `contain`) and a 3×3 focal point alignment grid** to keep subjects framed cleanly.
 
 **Glassmorphism & Multi-Dimensional Independent Translucency** — **Main panels, sidebar, settings & modals, menus & popovers, composer input, and code blocks** each have independent 0%–100% continuous opacity sliders (keeping the settings dialog, dropdown menus, and popovers crisp and readable even when main chat surfaces are 100% transparent), plus **3 surface material quick-picks (Solid / Frosted / Translucent)** to switch translucency and blur presets in one click. **Frosted glass blur (`glassBlur`) is fully decoupled from background blur (`backgroundBlur`)**: background blur applies exclusively to the wallpaper/video canvas, while frosted glass targets UI surfaces (sidebar, composer input, `/` slash command menu, dropdown menus & popovers, message bubbles, code blocks, settings/modals, and modal backdrop masks). Includes **Low-power mode (Auto / On / Off)** to disable glass/background blur and freeze background video on its first frame. Inline code chips preserve a low-alpha accent tint with a dedicated "emphasis tint" slider; neutral interactive controls, buttons, and menu items bake alpha synchronously on hover, preventing sudden opaque snapping (`hover snapped opaque`).
 
@@ -47,7 +47,7 @@ Latest official Desktop screenshot (community shots kept above):
 
 **Dedicated Dual-Mode Presets** — 5 curated light presets (Dawn, Sky, Mint, Sakura, Clay) + 6 classic dark presets (Default, Midnight, Ocean, Forest, Rose, Monochrome); apply with one click and fine-tune freely.
 
-**v2 Complete Visual Snapshots & Local Named Presets** — Export a **v2 complete visual snapshot JSON** (dual-mode palettes, bidirectional scrim, wallpaper fit/focus, all 6 surface opacities, glass blur, and low-power mode — backwards-compatible with v1 color schemes, excluding local media and the master switch) straight to the clipboard; also save up to **20 local named presets** in browser `localStorage` (create, overwrite, delete, and sync across tabs while preserving your active wallpaper/video and master toggle).
+**v2 Complete Visual Snapshots & Local Named Presets** — Export a **v2 complete visual snapshot JSON** (dual-mode palettes, bidirectional scrim, wallpaper fit/focus, all 6 surface opacities, glass blur, and low-power mode — backwards-compatible with v1 color schemes, excluding local media and the master switch) straight to the clipboard; also save up to **20 local named presets** in browser `localStorage` (create, overwrite, delete, and sync across tabs; new names are refused once full rather than silently evicting older presets, while preserving your active wallpaper/video and master toggle).
 
 Every change applies live — no refresh, no save button.
 
@@ -121,7 +121,7 @@ Settings panel at a glance:
 | **Component-Level Glass & Anti-Bleed** | Background blur uses a canvas `filter: blur` with `inset: -48px` extension to eliminate translucent vignetting at screen edges; frosted glass (`glassBlur`) is decoupled into component-level `backdrop-filter`, using `::before` pseudo-element isolation on the sidebar (`[class*="_sidebarCol"]::before`) and composer card (`[data-composer-card]::before`) so Windows desktop `position: fixed` titlebar buttons are never trapped and the `/` slash command overlay is never clipped by a CSS Backdrop Root |
 | **Hover Feedback Closure** | Neutral control and button hover tokens (`--dsw-alias-interactive-bg-hover` and `-solid`) bake opacity synchronously under translucent mode, fine-tuning lightness (10%~15%) while strictly revealing background to prevent sudden opaque snapping (`hover snapped opaque`) |
 | **Native Video Streaming** | Hardware-accelerated Chromium native streaming with muted loop playback. Videos are stored directly as IndexedDB Blobs (up to 200MB) without Base64 encoding and with zero extra heap duplication |
-| **Snapshots, Saved Presets & GC** | Settings persist in `localStorage` (`dsh-ui-appearance.settings`), and local named presets persist as validated v2 snapshot envelopes in `dsh-ui-appearance.saved-presets` (up to 20 presets, excluding media keys and master toggle, with quota-error feedback), both synced across tabs via `storage` events; `color-scheme.ts` supports v2 snapshot export/import with v1 scheme compatibility. Media lives in `IndexedDB`, and replacing media or resetting to stock performs immediate Blob garbage collection (`deleteImage` / `deleteVideo`) to prevent orphaned files |
+| **Snapshots, Saved Presets & GC** | Settings persist in `localStorage` (`dsh-ui-appearance.settings`), and local named presets persist as validated v2 snapshot envelopes in `dsh-ui-appearance.saved-presets` (up to 20 presets, refusing new names when full instead of evicting existing ones, excluding media keys and master toggle, with quota-error feedback), both synced across tabs via `storage` events; `color-scheme.ts` supports v2 snapshot export/import with v1 scheme compatibility. Media lives in `IndexedDB`, and `src/client/index.ts` queues old Blob deletions and flushes them only after settings persistence succeeds (preventing dangling keys on quota errors) |
 
 ## Compatibility & limitations
 
@@ -163,7 +163,7 @@ Settings panel at a glance:
   - **CORS & Hotlink Protection**: Due to browser security sandboxes, remote URLs must allow cross-origin requests (CORS headers) without strict hotlink protection. For restricted links, download the file locally and drag it in (stored directly in IndexedDB with zero network dependency).
 
 - **Q: Does resetting settings or frequently changing videos bloat the disk?**
-  - **Not at all**. The plugin implements strict lifecycle garbage collection: replacing media or clicking "Reset All" immediately triggers `deleteImage` and `deleteVideo` to purge old Blobs from IndexedDB, preventing orphan file buildup.
+  - **No**. When replacing or removing wallpaper/video or clicking "Reset all to default", the plugin queues superseded keys and calls `deleteImage` / `deleteVideo` to remove old Blobs from IndexedDB only after the updated settings persist to `localStorage` (avoiding dangling keys if storage writes fail).
 
 - **Q: Where are my appearance configurations saved? How to backup and sync across devices?**
   - Settings and local named presets are saved in browser `localStorage`, while images and videos live in `IndexedDB`.
@@ -199,16 +199,21 @@ src/
     └── AppearanceCustomizerRow.tsx + .module.css   # Settings row UI
 scripts/
 ├── verify-pack.ts            # Package contents, ESM import & CJS sandbox verification
-└── check-host-drift.ts       # Host CSS class & token drift checker
+├── check-host-drift.ts       # DSH host CSS module suffix, data-* attribute & slot contract checker (excludes third-party skins & CSS vars)
+└── node-types.d.ts           # Node type declarations for engineering scripts
 tests/                        # Tests (`pnpm test` runs standalone; @deepseek-ai runtime replaced by tests/stubs)
+└── browser/css-regression.browser.spec.ts  # Playwright Chromium CSS cascade & contrast regression
 types/client.d.ts             # Hand-written client-half type declarations
 cordis.patch.yml              # Bundle patch
 tsdown.standalone.config.ts   # Self-contained build
+tsconfig.json                 # Source & test TypeScript config (browser side)
+tsconfig.scripts.json         # TypeScript config for check-host-drift script & test (isolated Node side)
 vitest.config.ts              # Standalone test config (aliases to tests/stubs)
+vitest.browser.config.ts      # Chromium browser regression test config
 lib/                          # Build output
 ```
 
-All `@deepseek-ai/*` dependencies are optional peers provided by the host at runtime; the only runtime dependency is `clsx`. Full `vitest` unit tests, `pnpm verify:pack` artifact checks, and Playwright Chromium regression tests are all green (runnable standalone in this repo).
+All `@deepseek-ai/*` dependencies are optional peers provided by the host at runtime; the only runtime dependency is `clsx`. `pnpm lint`, `pnpm typecheck`, `pnpm prepare`, `pnpm verify:pack`, `pnpm test`, and `pnpm test:browser` all run standalone and pass in this repo (with optional `pnpm check:host-drift`).
 
 ## License
 

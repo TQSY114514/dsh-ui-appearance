@@ -33,13 +33,13 @@ AI 辅助工具与模型（Tool & Exact Model）: <!-- 如使用了 AI，请填�
 
 <!--
 必须贴实际命令与输出，不接受只勾选（见 CONTRIBUTING 第 3 节第 7 条）。
-请粘贴 `pnpm typecheck`（零错误）、`pnpm prepare`（零警告）与 `pnpm test`（全绿，含 passed 计数）的结尾输出；
-涉及 UI 视觉/交互变更，请再附深色 / 浅色 / 半透明状态截图。
+请粘贴 `pnpm lint`（零警告）、`pnpm typecheck`（零错误）、`pnpm prepare`（零警告）、`pnpm verify:pack`、`pnpm test`（全绿，含 passed 计数）与 `pnpm test:browser`（Chromium 回归全绿）的结尾输出；
+涉及宿主选择器/皮肤兼容时建议补充 `pnpm check:host-drift`；涉及 UI 视觉/交互变更，请再附深色 / 浅色 / 半透明状态截图。
 没有可复现证据的 PR 会被要求补充后再审。
 -->
 
 ```text
-（在此粘贴 pnpm typecheck / pnpm prepare / pnpm test 的实际结尾输出）
+（在此粘贴 pnpm lint / pnpm typecheck / pnpm prepare / pnpm verify:pack / pnpm test / pnpm test:browser 的实际结尾输出）
 ```
 
 ## 提交前自检 / Pre-submission Checklist
@@ -47,9 +47,9 @@ AI 辅助工具与模型（Tool & Exact Model）: <!-- 如使用了 AI，请填�
 - [ ] 我已阅读并遵守 [`CONTRIBUTING.md`](./CONTRIBUTING.md) 与 [`AGENTS.md`](./AGENTS.md) 中的工程红线（零核心改动、卸载可逆、不手改 `lib/`）
 - [ ] 单一职责：本 PR 仅聚焦解决一件事，未夹带无关重构或无意义格式变更
 - [ ] 边界状态已验证：已检查浅色模式、深色模式、`0%` 全透明、`100%` 不透明及毛玻璃下的视觉与交互表现（无 `hover snapped opaque` 或白底黑字反转崩溃）
-- [ ] 已在上方「本地验证输出」贴出 `pnpm typecheck` 的实际输出（零错误）
-- [ ] 已在上方「本地验证输出」贴出 `pnpm prepare` 的实际输出（零警告）
-- [ ] 已在上方「本地验证输出」贴出 `pnpm test` 的实际输出（全绿，含 passed 计数）
+- [ ] 已在上方「本地验证输出」贴出 `pnpm lint` 与 `pnpm typecheck` 的实际输出（零警告 / 零错误）
+- [ ] 已在上方「本地验证输出」贴出 `pnpm prepare` 与 `pnpm verify:pack` 的实际输出（零警告）
+- [ ] 已在上方「本地验证输出」贴出 `pnpm test` 与 `pnpm test:browser` 的实际输出（全绿，含 passed 计数）
 - [ ] 中英文文案（`src/client/locales.ts`）与文档（`README.md` / `README.en.md`）已同步更新（若涉及界面或功能变更）
 
 ## 补充说明或截图 / Screenshots & Notes
