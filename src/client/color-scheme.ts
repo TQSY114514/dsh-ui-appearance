@@ -84,7 +84,7 @@ export interface ParsedColorSchemeResult extends Partial<Record<AppearanceRole, 
 }
 
 /** Material preset identifiers for glass/translucency quick-picks. */
-export type MaterialPresetId = 'solid' | 'frosted' | 'translucent'
+export type MaterialPresetId = 'solid' | 'frosted' | 'translucent' | 'clear'
 
 /** Visual token subset controlled by a material preset. */
 export type MaterialPresetValues = Pick<
@@ -120,6 +120,15 @@ export const MATERIAL_PRESETS: Record<MaterialPresetId, MaterialPresetValues> = 
     inputAlpha: 0.55,
     codeAlpha: 0.45,
     glassBlur: 6,
+  },
+  clear: {
+    surfaceAlpha: 0,
+    sidebarAlpha: 0,
+    modalAlpha: 0,
+    popoverAlpha: 0,
+    inputAlpha: 0,
+    codeAlpha: 0,
+    glassBlur: 5,
   },
 }
 
