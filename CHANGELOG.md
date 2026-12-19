@@ -2,6 +2,44 @@
 
 本插件的版本演进记录。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.0] - 2026-12-19
+
+### Added
+
+- **独立设置分区、总开关与低功耗模式（[#64](https://github.com/TQSY114514/dsh-ui-appearance/pull/64)）**：
+  - 优先注册至官方独立设置分区 `settings.section`（「外观定制」），并在旧版宿主缺少该插槽时一次性回退至 `settings.general.item`；`ctx.locale.bind` 与翻译调用增加异常兜底以防宿主异常影响注册；
+  - 新增顶部**启用外观定制**总开关（`enabled`）：一键暂停并恢复宿主原生界面，完整保留已保存配色、透明度与背景媒体；
+  - 新增**低功耗模式**（`lowPowerMode`: `auto` / `on` / `off`）：关闭毛玻璃与背景模糊并定格视频首帧，`auto` 跟随系统减少透明度 / 减少动态偏好，与 `document.hidden` 暂停逻辑正交；
+  - 集中管理宿主与第三方皮肤选择器至 `src/client/host-selectors.ts`，并新增 `pnpm check:host-drift` 巡检 DSH 宿主 CSS 模块后缀、`data-*` 属性与插槽契约（`HOST_DRIFT_CONTRACTS`，不含第三方皮肤与 CSS 自定义属性）。
+- **双向背景遮罩、壁纸适配/焦点、v2 完整快照、本地命名预设、OKLCH 色板与插件图标（[#65](https://github.com/TQSY114514/dsh-ui-appearance/pull/65)）**：
+  - 将背景遮罩升级为双向 `scrim`（`-1..1`，负值压暗 / `0%` 关闭 / 正值提亮），并通过 `NUMERIC_BOUNDS` 与 `clampZeroSafe` 统一边界校验与 `-0` → `0` 归一化；
+  - 新增壁纸适配模式（`cover` 铺满裁剪 / `contain` 完整显示）与 3×3 九宫格焦点定位，同步驱动背景图片与 `<video>` 的 `object-fit` / `object-position`；
+  - 新增 3 款表面材质预设（实底 / 磨砂 / 清透），升级配置快照为 v2（含双模式色板、遮罩、适配/焦点、6 路表面透明度、毛玻璃与低功耗模式，排除媒体键与总开关），并保留 v1 配色兼容；
+  - 新增**本地命名预设**（`src/client/saved-presets.ts`，存于 `localStorage` 的 `dsh-ui-appearance.saved-presets`，上限 20 套，支持保存、同名覆盖、删除与跨标签页 LWW 同步；满额拒绝新建不淘汰旧项，过滤 `__proto__` / `constructor` / `prototype`，并防护重挂载复活已删预设）；
+  - 将壁纸主色采样与协调色板衍生（`sampleAccentColor` / `derivePalette`）迁至 **OKLCH 感知色彩空间**（`src/client/color.ts`），并在 `applyWallpaperPalette` 中读取实时 `settingsRef` 避免覆盖并行编辑；
+  - 新增插件图标 `assets/icon.svg` 并随包发布。
+
+### Fixed
+
+- **延迟媒体垃圾回收与边界状态加固（[#64](https://github.com/TQSY114514/dsh-ui-appearance/pull/64), [#65](https://github.com/TQSY114514/dsh-ui-appearance/pull/65)）**：
+  - 将旧壁纸/视频清理统一集中至 `src/client/index.ts`（`queueImageDelete` / `queueVideoDelete` / `flushPendingMediaDeletes`），仅在 `commit()` 成功持久化设置后才删除 IndexedDB 旧记录，`setVideo(null)` 负责回收旧视频，`applyPatch` 不再删除未持有的外部键；
+  - `defaultLightBase` 受 `hasMedia && value.imageDark` 约束，避免无壁纸时残留 `imageDark: true` 误翻浅色底色；
+  - 插件自身开关圆点与徽标改读 `body` 上的 `--dsw-appearance-brand-on-ink`，避免仅定制文字色时对比度反转；
+  - `applyPatch`、`setModeRole`、`applyModePreset('default')` 与 `resetMode` 在双模式均清空时同步清理旧顶层颜色镜像；导入逻辑为缺失任一模式段的 v1 文件保留顶层 `colors` 回退。
+
+### Security & Docs
+
+- **修复开发依赖 Vite Critical 漏洞（[#67](https://github.com/TQSY114514/dsh-ui-appearance/pull/67)）**：
+  - 将 `package.json` `pnpm.overrides.vite` 从 `^8.2.4` 升至 `^8.3.7`（锁文件解析为 `vite@8.4.4`），修复 Dependabot Alert #7（`GHSA-p4f5-76q4-ffq7` / `CVE-2026-140097`），`pnpm audit` 报告零漏洞。
+- **全面同步项目文档与双语安全策略（[#68](https://github.com/TQSY114514/dsh-ui-appearance/pull/68)）**：
+  - 同步更新 `AGENTS.md`、`CONTRIBUTING.md`（补齐英文版高频翻车点表）、`.github/PULL_REQUEST_TEMPLATE.md`（覆盖全部 6 项 CI 门禁）、`README.md` / `README.en.md` 与双语 `SECURITY.md`（修正 IndexedDB 库名 `dsh-ui-appearance`、延迟 GC、脚本检查范围与漂移检查边界说明）。
+
+### Chore
+
+- **开发依赖升级与构建配置清理（[#62](https://github.com/TQSY114514/dsh-ui-appearance/pull/62), [#63](https://github.com/TQSY114514/dsh-ui-appearance/pull/63)）**：
+  - 升级 `@biomejs/biome` `2.6.10`（同步 `biome.json` `$schema`）、`playwright-core` `1.66.0`、`tsdown` `0.23.10`；
+  - 移除 `tsconfig.json` 中已弃用的 `baseUrl`，并将工程脚本 Node 类型声明隔离至 `scripts/node-types.d.ts` + `tsconfig.scripts.json`。
+
 ## [0.1.33] - 2026-12-12
 
 ### Fixed
