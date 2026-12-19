@@ -2,6 +2,23 @@
 
 本插件的版本演进记录。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.2.1] - 2026-12-19
+
+### Added
+
+- **新增「全透」表面材质预设（[#69](https://github.com/TQSY114514/dsh-ui-appearance/pull/69)）**：
+  - `MATERIAL_PRESETS` 新增第 4 档 `clear`（中文「全透」/ 英文 `Clear`）：将全部 6 路表面不透明度（主面板、侧边栏、设置与弹窗、菜单与浮层、输入框、代码块）设为 `0%`，保留 `glassBlur: 5px` 轻毛玻璃；
+  - 此档位为刻意提供的极简全透可选预设（默认值不变），在复杂壁纸或浅色无壁纸下发送按钮及导航/菜单选中悬停底色会随 `0%` 透明化，需要清晰提示的用户可使用「清透 / 磨砂 / 实底」；
+  - 同步更新中英文词典（`src/client/locales.ts`）与单测/组件测试（`tests/color-scheme.client.spec.ts`、`tests/row.client.spec.tsx`）。
+
+### Docs
+
+- **刷新 README 演示动图与截图**：
+  - 新增 12 秒无声循环演示动图 `docs/demo.webp` 与 B 站 1080p60 演示视频链接；
+  - 更新浅色磨砂（`docs/screenshot-wallpaper.png`）、深色 `0%` 面板 + `/` 斜杠浮层（`docs/screenshot-slash-dark.webp`）、`0% + 5px` 全透轻毛玻璃（`docs/screenshot-ultra-glass.webp`）、v0.2.0 双栏设置面板（`docs/screenshot-settings.png`）截图；
+  - 移除 3 张旧版 Desktop 模糊截图，保留高模糊壁纸氛围预览（`docs/screenshot-wallpaper-madyy.png`）并标明壁纸署名（© MadYY / 上善无形 & ZipZipPipe CC BY-NC-SA 4.0）；
+  - 同步将材质预设文档说明更新为 4 款（实底 / 磨砂 / 清透 / 全透）。
+
 ## [0.2.0] - 2026-12-19
 
 ### Added
