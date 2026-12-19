@@ -31,7 +31,7 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
   - `settings-store.ts` / `saved-presets.ts`：设置持久化、状态同步与本地命名预设（localStorage）。
   - `locales.ts`：多语言文案。
 - **invariant** `src/invariant.ts`：插件前置条件/一致性检查（运行时断言）。
-- **工程脚本** `scripts/`（由 `tsconfig.scripts.json` 独立做 Node 类型检查）：`verify-pack.ts`（发布包/ESM/CJS 校验）、`check-host-drift.ts`（宿主类名与 token 漂移巡检）、`node-types.d.ts`。
+- **工程脚本** `scripts/`：`verify-pack.ts`（发布包/ESM/CJS 校验，通过 `unrun` 运行，未纳入 `tsconfig.scripts.json`）、`check-host-drift.ts`（DSH 宿主 CSS 模块后缀、`data-*` 属性与插槽契约漂移巡检）、`node-types.d.ts`；`tsconfig.scripts.json` 仅对 `scripts/check-host-drift.ts`、`scripts/node-types.d.ts` 与 `tests/check-host-drift.spec.ts` 做 Node 类型检查。
 - **测试** `tests/`：Vitest 单元/组件测试 + `tests/browser/css-regression.browser.spec.ts`（Playwright Chromium 级联与对比度回归）。
 - **构建产物** `lib/`：编译输出（`lib/index.js` + `.d.ts`，`files` 字段只发布 `lib/`、`assets/icon.svg` 与 `cordis.patch.yml`）。
 - **宿主注入声明**：`package.json` 的 `dsh.client.inject` 列出所需 `@deepseek-ai/dsh-client-*` 运行时。
@@ -60,7 +60,7 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
   - 浏览器对不支持的编码（如 HEVC/H.265、部分 `.mov` 容器或特定音频轨）会触发 `<video>` 的 `onerror`，必须向上打通状态通道展示可自查提示，不可静默吞掉。
   - 清理视频（`key === ''`）时必须无条件重置错误状态（`reportVideoError(false)`），否则删除视频或切回壁纸后错误提示会永久常驻。
 - **大文件存储与延迟垃圾回收（PR #64）**：
-  - 图片与视频上限均为 200MB，走 IndexedDB Blob 引用（`dsh-appearance-blobs`），零额外堆内存复制，播放由 Chromium 原生流式硬解。
+  - 图片与视频上限均为 200MB，走 IndexedDB `dsh-ui-appearance`（对象存储 `images` / `videos`），零额外堆内存复制，播放由 Chromium 原生流式硬解。
   - 旧媒体删除统一集中到 `src/client/index.ts` 的 `queueImageDelete` / `queueVideoDelete` / `flushPendingMediaDeletes`：仅当 `commit()` 中 `localStorage.setItem()` 成功后才删除，避免配额失败时留下悬空键；`setVideo(null)` 负责回收旧视频（UI 层不直调 `deleteVideo`），`applyPatch` 不删除外部传入但未持有的新键。
 - **设置分区回退、总开关与低功耗模式（PR #64）**：
   - 优先注册 `settings.section`，仅在旧宿主缺少该插槽时一次性回退到 `settings.general.item`；`ctx.locale.bind` 与翻译调用须包裹 `try/catch` 回退内置文案，避免宿主异常拖垮注册。
@@ -77,7 +77,7 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
   - `applyWallpaperPalette` 跨 `await` 后必须读取实时 `settingsRef` 避免覆盖用户并行编辑，且存在 `setModeRole` 时不得再调用 `set('preset', 'custom')` 污染对侧模式。
 - **双向遮罩、快照 v1/v2 与本地命名预设（PR #65）**：
   - `scrim` 为 `-1..1`（负值压暗、正值提亮），所有数值边界统一经 `NUMERIC_BOUNDS` 与 `clampZeroSafe` 归一 `-0` → `0`。
-  - `applyPatch` 仅在显式把模式角色清空为 `''`（且未在顶层传入该角色）、且合并后双模式均为 `''` 时同步清空旧顶层镜像；导入逻辑向 `applySnapshotPayload` 透传 `version`，为含空 `light`/`dark` 段的 v1 文件保留顶层 `colors` 回退，同时保持 v2 单模式隔离。
+  - `applyPatch` 仅在显式把模式角色清空为 `''`（且未在顶层传入该角色）、且合并后双模式均为 `''` 时同步清空旧顶层镜像；导入逻辑向 `applySnapshotPayload` 透传 `version`，仅在 `light` 或 `dark` 之一缺失（`!(hasLight && hasDark)`）时为 v1 文件保留顶层 `colors` 回退（两个段同时存在时即使均为空也不回退），同时保持 v2 单模式隔离。
   - `saved-presets.ts` 对解析键执行 `FORBIDDEN_KEYS`（`__proto__`、`constructor`、`prototype`）过滤；持久化层在 `saveNamedPreset` 内强制校验 `MAX_SAVED_PRESETS`（20），满额拒绝新名称而绝不静默淘汰最旧预设（同名覆盖仍允许）；通过 `hasUnpersistedLocal` 让重挂载的 `loadSavedPresets()` 直接采用存储端状态，避免墓碑被 50 条窗口挤出后复活已删除预设。
 - **组件级毛玻璃与 CSS Backdrop Root / SlotOutlet 陷阱（v0.1.24–v0.1.25）**：
   - **禁止直接给侧边栏容器或输入框卡片本体挂 `backdrop-filter`**：
@@ -103,7 +103,7 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
 
 - 改颜色/主题 → `src/client/tokens.ts` + `color.ts` + `color-scheme.ts`。
 - 改设置面板 UI → `AppearanceCustomizerRow.tsx` + `settings-store.ts` + `saved-presets.ts`。
-- 改宿主选择器 / 兼容皮肤 → `src/client/host-selectors.ts` + `pnpm check:host-drift`。
+- 改宿主选择器 / 兼容皮肤 → `src/client/host-selectors.ts`（`pnpm check:host-drift` 仅覆盖 `HOST_DRIFT_CONTRACTS` 中的宿主契约，不含第三方皮肤与 CSS 变量）。
 - 改壁纸/视频 → `image.ts` + `url-load.ts` + `video-store.ts`。
 - 改文案 → `locales.ts`。
 - 改导出面 → `src/index.ts` + `package.json` `exports` + `lib/index.d.ts`。
@@ -114,7 +114,7 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
 - `pnpm prepare && pnpm verify:pack` 构建并通过发布包产物、ESM 导入与 CJS 沙箱导出校验（`pnpm pack --dry-run`）。
 - 首次运行浏览器测试前执行 `pnpm exec playwright-core install chromium`（Linux 缺少系统依赖时改用 `pnpm exec playwright-core install --with-deps chromium`）。
 - `pnpm test` 全绿（Node 25/26 下需挂 `NODE_OPTIONS=--no-experimental-webstorage`），`pnpm test:browser` 在真实 Chromium 中通过 CSS 级联与对比度回归验证。
-- 可选：`pnpm check:host-drift` 检查本地安装的宿主 / 第三方皮肤 CSS 类名与 token 是否漂移。
+- 可选：`pnpm check:host-drift` 检查本地安装的 DSH 宿主 CSS 模块后缀、`data-*` 属性与插槽契约（`HOST_DRIFT_CONTRACTS`，不覆盖第三方皮肤选择器与 CSS 自定义属性）。
 - `dsh plugin --profile <name> add .` 端到端安装可用（host 侧浏览器能加载）；卸载后界面完整恢复默认。
 
 - **发版闭环（用户指示发版时）**：① 所有源码、测试与 CI 改动先通过特性分支提交 PR，CI（`test` / `build` / `lint` / `browser-css`）与 CodeRabbit 通过、且完成维护者独立评审（见「Review gate」）后再合并至 `main` → ② 版本号与发布文档变更（更新 `package.json` `version`、`CHANGELOG.md`、`README.md` / `README.en.md` 中 `.\install.ps1 -Version` 并验证 `lint` / `typecheck` / `verify:pack` / `test` / `test:browser` 全绿）由管理员通过 `bypass` 直接提交 `chore(release): vX.Y.Z` 推送至 `main`（或经 PR 合入） → ③ 基于 `main` 打 tag `vX.Y.Z` 并推送 tag → ④ `npm publish` 并校验线上 `dist-tags` → ⑤ 创建 GitHub Release 并回复/关闭关联 Issue。

@@ -199,7 +199,7 @@ src/
     └── AppearanceCustomizerRow.tsx + .module.css   # Settings row UI
 scripts/
 ├── verify-pack.ts            # Package contents, ESM import & CJS sandbox verification
-├── check-host-drift.ts       # Host CSS class & token drift checker
+├── check-host-drift.ts       # DSH host CSS module suffix, data-* attribute & slot contract checker (excludes third-party skins & CSS vars)
 └── node-types.d.ts           # Node type declarations for engineering scripts
 tests/                        # Tests (`pnpm test` runs standalone; @deepseek-ai runtime replaced by tests/stubs)
 └── browser/css-regression.browser.spec.ts  # Playwright Chromium CSS cascade & contrast regression
@@ -207,7 +207,7 @@ types/client.d.ts             # Hand-written client-half type declarations
 cordis.patch.yml              # Bundle patch
 tsdown.standalone.config.ts   # Self-contained build
 tsconfig.json                 # Source & test TypeScript config (browser side)
-tsconfig.scripts.json         # Engineering script TypeScript config (isolated Node side)
+tsconfig.scripts.json         # TypeScript config for check-host-drift script & test (isolated Node side)
 vitest.config.ts              # Standalone test config (aliases to tests/stubs)
 vitest.browser.config.ts      # Chromium browser regression test config
 lib/                          # Build output

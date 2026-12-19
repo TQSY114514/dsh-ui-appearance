@@ -199,7 +199,7 @@ src/
     └── AppearanceCustomizerRow.tsx + .module.css   # 设置行 UI
 scripts/
 ├── verify-pack.ts            # 打包产物、ESM 导入与 CJS 沙箱导出校验
-├── check-host-drift.ts       # 宿主 CSS 类名与 token 漂移巡检
+├── check-host-drift.ts       # DSH 宿主 CSS 模块后缀、data-* 属性与插槽契约巡检（不含第三方皮肤与 CSS 变量）
 └── node-types.d.ts           # 工程脚本 Node 类型声明
 tests/                        # 测试(`pnpm test` 独立运行,@deepseek-ai 运行时以 tests/stubs 桩替代)
 └── browser/css-regression.browser.spec.ts  # Playwright Chromium CSS 级联与对比度回归
@@ -207,7 +207,7 @@ types/client.d.ts             # 手写 client 半部类型声明
 cordis.patch.yml              # bundle patch
 tsdown.standalone.config.ts   # 自包含构建
 tsconfig.json                 # 源码与测试 TypeScript 配置(浏览器侧)
-tsconfig.scripts.json         # 工程脚本 TypeScript 配置(Node 侧隔离)
+tsconfig.scripts.json         # check-host-drift 脚本与测试 TypeScript 配置(Node 侧隔离)
 vitest.config.ts              # 独立测试配置(alias 指向 tests/stubs)
 vitest.browser.config.ts      # Chromium 浏览器回归测试配置
 lib/                          # 构建产物
