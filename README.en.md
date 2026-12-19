@@ -15,23 +15,21 @@ A fine-grained appearance customization plugin for DeepSeek Harness — beyond f
 
 ## Screenshots
 
-| Settings panel | Wallpaper + glassmorphism |
+![dsh-ui-appearance live demo](docs/demo.webp)
+
+> [Watch the full 60s 1080p60 showcase video (Bilibili)](https://www.bilibili.com/video/BV1CjUVzUEuK/)
+
+| Light wallpaper + frosted glass | Dark 0% panel + `/` slash menu |
 |---|---|
-| ![Settings panel](docs/screenshot-settings.png) | ![Wallpaper glass](docs/screenshot-wallpaper.png) |
+| ![Light wallpaper frosted](docs/screenshot-wallpaper.png) | ![Dark slash overlay](docs/screenshot-slash-dark.webp) |
 
-It also works out of the box on **[DSH Desktop](https://github.com/anywhere-labs/deepseek-harness-desktop)**, the desktop client — real screenshots:
-
-| Advanced mode (native desktop layout & materials) | Compatible mode (stock upstream Web client) |
+| 0% opacity + light blur (`5px`) | Settings panel (v0.2.0 controls overview) |
 |---|---|
-| ![Advanced mode](docs/screenshot-desktop-fancy.webp) | ![Compatible mode](docs/screenshot-desktop-compat.webp) |
+| ![Ultra-transparent glass](docs/screenshot-ultra-glass.webp) | ![Settings panel](docs/screenshot-settings.png) |
 
-Latest official Desktop screenshot (community shots kept above):
+It also works out of the box on **[DSH Desktop](https://github.com/anywhere-labs/deepseek-harness-desktop)** (install into the `desktop` profile; includes built-in punch-out compatibility for the custom Windows titlebar frame).
 
-| Official Desktop (new advanced mode) |
-|---|
-| ![Official Desktop](docs/screenshot-desktop-official.png) |
-
-> The wallpaper in the screenshots is © MadYY ([source](docs/wallpaper-madYY.png)), shown for demonstration only — users upload their own images.
+> Demo artwork notice: the light demo wallpaper depicts a character originally created by Shangshanwuxing (上善无形, Mingyue / 溟月) with maid outfit design by ZipZipPipe (CC BY-NC-SA 4.0, non-commercial demo only; excluded from this plugin's MIT license and not committed as raw artwork). Users upload their own images or videos.
 
 ## Features
 

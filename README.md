@@ -15,23 +15,21 @@ DeepSeek Harness 精细化外观自定义插件 —— 不局限于固定预设�
 
 ## 界面
 
-| 设置面板 | 壁纸 + 毛玻璃效果 |
+![dsh-ui-appearance 实时演示](docs/demo.webp)
+
+> [观看 60 秒 1080p60 完整演示视频（B 站）](https://www.bilibili.com/video/BV1CjUVzUEuK/)
+
+| 浅色壁纸 + 磨砂 | 深色 0% 面板 + `/` 斜杠浮层 |
 |---|---|
-| ![设置面板](docs/screenshot-settings.png) | ![壁纸毛玻璃](docs/screenshot-wallpaper.png) |
+| ![浅色壁纸磨砂](docs/screenshot-wallpaper.png) | ![深色斜杠浮层](docs/screenshot-slash-dark.webp) |
 
-在 **[DSH Desktop](https://github.com/anywhere-labs/deepseek-harness-desktop)**(桌面客户端)中同样开箱即用,以下为实拍:
-
-| 高级模式(桌面原生布局与材质) | 兼容模式(上游默认 Web client) |
+| 全透 `0%` + 轻毛玻璃（`5px`） | 设置面板（v0.2.0 全量控件总览） |
 |---|---|
-| ![高级模式](docs/screenshot-desktop-fancy.webp) | ![兼容模式](docs/screenshot-desktop-compat.webp) |
+| ![全透轻毛玻璃](docs/screenshot-ultra-glass.webp) | ![设置面板](docs/screenshot-settings.png) |
 
-官方桌面端新版实拍(社区版截图保留在上方):
+在 **[DSH Desktop](https://github.com/anywhere-labs/deepseek-harness-desktop)**（桌面客户端）中同样开箱即用（装入 `desktop` profile 即可，内建 Windows 自定义标题栏透明打孔兼容）。
 
-| 官方桌面端(新版高级模式) |
-|---|
-| ![官方桌面端](docs/screenshot-desktop-official.png) |
-
-> 效果图中的壁纸素材 © MadYY([原图](docs/wallpaper-madYY.png)),仅作演示;用户上传自己的图片即可。
+> 演示素材说明：浅色演示壁纸的角色原型 © 上善无形（溟月）/ 女仆装设计 © ZipZipPipe（CC BY-NC-SA 4.0，仅作非商用演示，不纳入本插件 MIT 许可；原图未提交至本仓库）。用户可上传任意自有图片或视频。
 
 ## 功能
 
