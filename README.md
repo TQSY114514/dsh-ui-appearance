@@ -27,9 +27,13 @@ DeepSeek Harness 精细化外观自定义插件 —— 不局限于固定预设�
 |---|---|
 | ![全透轻毛玻璃](docs/screenshot-ultra-glass.webp) | ![设置面板](docs/screenshot-settings.png) |
 
+| 早期氛围效果预览（强毛玻璃，壁纸 © MadYY） |
+|---|
+| ![早期壁纸氛围预览](docs/screenshot-wallpaper-madyy.png) |
+
 在 **[DSH Desktop](https://github.com/anywhere-labs/deepseek-harness-desktop)**（桌面客户端）中同样开箱即用（装入 `desktop` profile 即可，内建 Windows 自定义标题栏透明打孔兼容）。
 
-> 演示素材说明：浅色演示壁纸的角色原型 © 上善无形（溟月）/ 女仆装设计 © ZipZipPipe（CC BY-NC-SA 4.0，仅作非商用演示，不纳入本插件 MIT 许可；原图未提交至本仓库）。用户可上传任意自有图片或视频。
+> 演示素材说明：浅色演示壁纸的角色原型 © 上善无形（溟月）/ 女仆装设计 © ZipZipPipe（CC BY-NC-SA 4.0，仅作非商用演示，不纳入本插件 MIT 许可；原图未提交至本仓库）；早期氛围预览图中的壁纸素材 © MadYY（[原图](docs/wallpaper-madYY.png)），同样仅作演示，用户可上传任意自有图片或视频。
 
 ## 功能
 

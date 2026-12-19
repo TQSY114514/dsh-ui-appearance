@@ -27,9 +27,13 @@ A fine-grained appearance customization plugin for DeepSeek Harness — beyond f
 |---|---|
 | ![Ultra-transparent glass](docs/screenshot-ultra-glass.webp) | ![Settings panel](docs/screenshot-settings.png) |
 
+| Earlier mood preview (heavy blur, wallpaper © MadYY) |
+|---|
+| ![Earlier wallpaper mood preview](docs/screenshot-wallpaper-madyy.png) |
+
 It also works out of the box on **[DSH Desktop](https://github.com/anywhere-labs/deepseek-harness-desktop)** (install into the `desktop` profile; includes built-in punch-out compatibility for the custom Windows titlebar frame).
 
-> Demo artwork notice: the light demo wallpaper depicts a character originally created by Shangshanwuxing (上善无形, Mingyue / 溟月) with maid outfit design by ZipZipPipe (CC BY-NC-SA 4.0, non-commercial demo only; excluded from this plugin's MIT license and not committed as raw artwork). Users upload their own images or videos.
+> Demo artwork notice: the light demo wallpaper depicts a character originally created by Shangshanwuxing (上善无形, Mingyue / 溟月) with maid outfit design by ZipZipPipe (CC BY-NC-SA 4.0, non-commercial demo only; excluded from this plugin's MIT license and not committed as raw artwork); the wallpaper in the earlier mood preview is © MadYY ([source](docs/wallpaper-madYY.png)), shown for demonstration only. Users upload their own images or videos.
 
 ## Features
 
