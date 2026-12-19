@@ -133,7 +133,7 @@ function MoonIcon() {
 const FOCAL_STOPS = [0, 50, 100] as const
 
 /** Material preset chip order in the Interface section. */
-const MATERIAL_PRESET_IDS: readonly MaterialPresetId[] = ['solid', 'frosted', 'translucent']
+const MATERIAL_PRESET_IDS: readonly MaterialPresetId[] = ['solid', 'frosted', 'translucent', 'clear']
 
 const MATERIAL_PRESET_FIELDS: ReadonlyArray<keyof MaterialPresetValues> = [
   'surfaceAlpha',

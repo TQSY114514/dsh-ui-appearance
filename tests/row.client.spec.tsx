@@ -108,6 +108,7 @@ const COPY: Record<string, string> = {
   'material.solid': 'Solid',
   'material.frosted': 'Frosted',
   'material.translucent': 'Translucent',
+  'material.clear': 'Clear',
   'lowPower.title': 'Low-power mode',
   'lowPower.auto': 'Auto',
   'lowPower.on': 'On',
@@ -528,9 +529,11 @@ describe('AppearanceCustomizerRow', () => {
     const solidChip = screen.getByRole('button', { name: 'Solid' })
     const frostedChip = screen.getByRole('button', { name: 'Frosted' })
     const translucentChip = screen.getByRole('button', { name: 'Translucent' })
+    const clearChip = screen.getByRole('button', { name: 'Clear' })
 
     expect(solidChip.getAttribute('aria-pressed')).toBe('true')
     expect(frostedChip.getAttribute('aria-pressed')).toBe('false')
+    expect(clearChip.getAttribute('aria-pressed')).toBe('false')
 
     fireEvent.click(frostedChip)
     expect(b.applyPatch).toHaveBeenCalledWith({
@@ -546,6 +549,14 @@ describe('AppearanceCustomizerRow', () => {
       sidebarOpaque: false,
     })
     expect(translucentChip.getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(clearChip)
+    expect(b.applyPatch).toHaveBeenCalledWith({
+      ...MATERIAL_PRESETS.clear,
+      sidebarOpaque: false,
+    })
+    expect(clearChip.getAttribute('aria-pressed')).toBe('true')
+    expect(translucentChip.getAttribute('aria-pressed')).toBe('false')
   })
 
   it('v2 snapshot import applies light, dark, and visual alphas atomically via applyPatch', () => {

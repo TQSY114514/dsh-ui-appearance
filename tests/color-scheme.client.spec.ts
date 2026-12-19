@@ -39,7 +39,7 @@ const VISUAL_KEYS: ReadonlyArray<keyof AppearanceVisualSettings> = [
 ]
 
 describe('MATERIAL_PRESETS', () => {
-  it('defines solid, frosted, and translucent material presets with exact alpha and blur values', () => {
+  it('defines solid, frosted, translucent, and clear material presets with exact alpha and blur values', () => {
     expect(MATERIAL_PRESETS.solid).toEqual({
       surfaceAlpha: 1,
       sidebarAlpha: 1,
@@ -66,6 +66,15 @@ describe('MATERIAL_PRESETS', () => {
       inputAlpha: 0.55,
       codeAlpha: 0.45,
       glassBlur: 6,
+    })
+    expect(MATERIAL_PRESETS.clear).toEqual({
+      surfaceAlpha: 0,
+      sidebarAlpha: 0,
+      modalAlpha: 0,
+      popoverAlpha: 0,
+      inputAlpha: 0,
+      codeAlpha: 0,
+      glassBlur: 5,
     })
   })
 })
