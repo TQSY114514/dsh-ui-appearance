@@ -145,6 +145,56 @@ button[class*="_info"] {
 ._2vuxea_pluginCopyBtn:hover {
   background: var(--dsw-alias-button-primary-hover);
 }
+
+/* Composer-seat skeleton used by the transcript-cutoff regression. */
+.conv_content {
+  width: 720px;
+}
+.conv_scroller {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 400px;
+  overflow-y: auto;
+}
+.conv_flow {
+  flex: none;
+}
+.conv_row {
+  height: 60px;
+  box-sizing: border-box;
+}
+.conv_seat {
+  position: sticky;
+  bottom: 0;
+  z-index: 9;
+  flex: none;
+  box-sizing: border-box;
+  height: 100px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--dsw-alias-bg-base) 0%, transparent) 0px,
+    var(--dsw-alias-bg-base) 36px
+  );
+}
+.conv_input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 16px 4px;
+}
+.conv_dock {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 22px;
+  padding-top: 4px;
+}
+.conv_dock .stat {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
 `
 
 const FIXTURE_HTML = `<!doctype html>
@@ -207,6 +257,33 @@ const FIXTURE_HTML = `<!doctype html>
   </body>
 </html>`
 
+const CUTOFF_FIXTURE_HTML = `<!doctype html>
+<html>
+  <body>
+    <div id="root">
+      <div class="conv_content" data-conversation-content data-content-phase="active">
+        <div class="conv_scroller" data-conversation-scroll>
+          <div class="conv_flow" data-chat-flow>
+            ${Array.from({ length: 30 }, (_, i) => i === 5
+              ? '<div class="conv_row" data-row="5"><div class="x_bubble" data-test-bubble>bubble</div></div>'
+              : `<div class="conv_row" data-row="${i}">row ${i} transcript text</div>`).join('')}
+          </div>
+          <div class="conv_seat" data-composer-seat>
+            <div class="conv_input">
+              <div data-composer-card class="cc_card">
+                <textarea class="cc_input"></textarea>
+              </div>
+              <div class="conv_dock" data-composer-dock>
+                <span class="stat">5 轮 142 步 · 189 tok/s</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>`
+
 interface RgbaColor {
   r: number
   g: number
@@ -224,6 +301,7 @@ interface TestWindow extends Window {
     AppearanceApplier: new (ctx: unknown) => ApplierInstance
   }
   __activeApplier__?: ApplierInstance
+  __activeSettings__?: AppearanceSettings
 }
 
 function full(partial: Partial<AppearanceSettings> = {}): AppearanceSettings {
@@ -288,8 +366,15 @@ async function renderFixture(
   applierBundleCode: string,
   settings: AppearanceSettings,
   mode: 'light' | 'dark',
+  html: string = FIXTURE_HTML,
 ): Promise<void> {
-  await page.setContent(FIXTURE_HTML)
+  await page.evaluate(() => {
+    const win = window as unknown as TestWindow
+    win.__activeApplier__?.dispose()
+    win.__activeApplier__ = undefined
+    win.__activeSettings__ = undefined
+  })
+  await page.setContent(html)
   await page.addStyleTag({ content: STOCK_HOST_CSS })
   await page.addScriptTag({ content: applierBundleCode })
   await page.evaluate(
@@ -337,6 +422,7 @@ async function renderFixture(
       const applier = new Bundle.AppearanceApplier(hostCtx)
       applier.apply(nextSettings)
       win.__activeApplier__ = applier
+      win.__activeSettings__ = nextSettings
     },
     { nextSettings: settings, themeMode: mode, hostOverridesId: HOST_OVERRIDES_STYLE_ID },
   )
@@ -365,6 +451,12 @@ async function readStyles(page: Page, selector: string, pseudo?: string) {
     },
     { sel: selector, ps: pseudo },
   )
+}
+
+async function waitForFrames(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+  }))
 }
 
 describe('Chromium CSS & contrast regressions', () => {
@@ -987,4 +1079,125 @@ describe('Chromium CSS & contrast regressions', () => {
     }, BG_LAYER_ID)
     expect(coverRect).toEqual({ left: -48, top: -48 })
   })
+
+  it('16. cuts the scrolled transcript at the composer-seat top without hiding the wallpaper or breaking glass ancestors', async () => {
+    await renderFixture(
+      page,
+      applierBundleCode,
+      full({ surfaceAlpha: 0.5, glassBlur: 12 }),
+      'light',
+      CUTOFF_FIXTURE_HTML,
+    )
+    await waitForFrames(page)
+
+    const readCutoff = async () => page.evaluate(() => {
+      const row = (index: number) => document.querySelector<HTMLElement>(`[data-row="${index}"]`)
+      const bubble = document.querySelector<HTMLElement>('[data-test-bubble]')
+      const seat = document.querySelector<HTMLElement>('[data-composer-seat]')
+      const dock = document.querySelector<HTMLElement>('[data-composer-dock]')
+      if (!bubble || !seat || !dock) throw new Error('Missing cutoff fixture node')
+      return {
+        row4: getComputedStyle(row(4)!).maskImage,
+        row5: getComputedStyle(row(5)!).maskImage,
+        row6: getComputedStyle(row(6)!).maskImage,
+        row7: getComputedStyle(row(7)!).maskImage,
+        bubble: getComputedStyle(bubble).maskImage,
+        bubbleBackdrop: getComputedStyle(bubble).backdropFilter,
+        seatBackground: getComputedStyle(seat).backgroundColor,
+        dockBackground: getComputedStyle(dock).backgroundColor,
+      }
+    })
+
+    // At scrollTop 0 the 100px seat starts at y=300: row 4 ends above it,
+    // row 5 straddles the fade band, and rows 6+ are hidden. Row 5 wraps a
+    // glass bubble, so the mask must land on the bubble itself (not its
+    // ancestor, which would create a Backdrop Root around the bubble).
+    let cutoff = await readCutoff()
+    expect(cutoff.row4).toBe('none')
+    expect(cutoff.row5).toBe('none')
+    expect(cutoff.row6).toContain('linear-gradient')
+    // Row 7 starts below the scrollport (clipped by the scroller), so it needs
+    // no mask until it scrolls into view.
+    expect(cutoff.row7).toBe('none')
+    expect(cutoff.bubble).toContain('linear-gradient')
+    expect(cutoff.bubbleBackdrop).not.toBe('none')
+    expect(cutoff.seatBackground).toBe('rgba(0, 0, 0, 0)')
+    expect(cutoff.dockBackground).toBe('rgba(0, 0, 0, 0)')
+
+    // At the bottom no transcript is behind the seat; every mask is returned
+    // to the host and the wallpaper shows through the seat unchanged.
+    await page.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>('[data-conversation-scroll]')
+      if (!scroller) throw new Error('Missing scroller')
+      scroller.scrollTop = scroller.scrollHeight
+    })
+    await page.waitForTimeout(50)
+    await waitForFrames(page)
+    cutoff = await readCutoff()
+    expect(cutoff.row5).toBe('none')
+    expect(cutoff.row7).toBe('none')
+    expect(cutoff.bubble).toBe('none')
+
+    // Scrolling back up re-applies the cutoff.
+    await page.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>('[data-conversation-scroll]')
+      if (!scroller) throw new Error('Missing scroller')
+      scroller.scrollTop = 0
+    })
+    await page.waitForTimeout(50)
+    await waitForFrames(page)
+    cutoff = await readCutoff()
+    expect(cutoff.row5).toBe('none')
+    expect(cutoff.bubble).toContain('linear-gradient')
+
+    // The plugin master switch retracts the cutoff as well.
+    await page.evaluate(() => {
+      const win = window as unknown as TestWindow
+      const settings = win.__activeSettings__
+      if (!settings) throw new Error('Missing active settings')
+      win.__activeApplier__?.apply({ ...settings, enabled: false })
+    })
+    await waitForFrames(page)
+    cutoff = await readCutoff()
+    expect(cutoff.row5).toBe('none')
+    expect(cutoff.bubble).toBe('none')
+
+    // Wallpaper media takes the same path: the host token is transparent
+    // rather than translucent, the seat stays unfilled, and the cutoff arms.
+    await renderFixture(
+      page,
+      applierBundleCode,
+      full({ backgroundImage: 'data:image/webp;base64,AAAA', glassBlur: 12 }),
+      'light',
+      CUTOFF_FIXTURE_HTML,
+    )
+    await waitForFrames(page)
+    cutoff = await readCutoff()
+    expect(cutoff.row5).toBe('none')
+    expect(cutoff.bubble).toContain('linear-gradient')
+    expect(cutoff.seatBackground).toBe('rgba(0, 0, 0, 0)')
+    expect(cutoff.dockBackground).toBe('rgba(0, 0, 0, 0)')
+
+    // Dark mode at 0% surface opacity uses the same mask geometry and still
+    // leaves the seat unfilled.
+    await renderFixture(
+      page,
+      applierBundleCode,
+      full({ surfaceAlpha: 0, glassBlur: 5 }),
+      'dark',
+      CUTOFF_FIXTURE_HTML,
+    )
+    await waitForFrames(page)
+    cutoff = await readCutoff()
+    expect(cutoff.bubble).toContain('linear-gradient')
+    expect(cutoff.seatBackground).toBe('rgba(0, 0, 0, 0)')
+
+    // Stock opaque mode keeps the host's own mask and adds no inline masks.
+    await renderFixture(page, applierBundleCode, full(), 'light', CUTOFF_FIXTURE_HTML)
+    await waitForFrames(page)
+    cutoff = await readCutoff()
+    expect(cutoff.bubble).toBe('none')
+    expect(cutoff.row5).toBe('none')
+  })
+
 })

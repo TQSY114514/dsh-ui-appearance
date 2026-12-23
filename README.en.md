@@ -186,6 +186,7 @@ src/
 └── client/
     ├── index.ts              # apply(): localStorage persistence, slot registration
     ├── applier.ts            # DOM applier (token overrides, 3-layer background, scrim, glass)
+    ├── composer-cutoff.ts    # Transcript cutoff at the composer seat (leaf masks, preserves backdrop-filter)
     ├── host-selectors.ts     # Host & compatible third-party skin DOM selector registry
     ├── tokens.ts             # Color roles → token mapping, dual-mode presets, alpha baking
     ├── color.ts              # hex / rgba / WCAG contrast / OKLCH perceptual conversions

@@ -15,6 +15,7 @@ import { mixHex, withAlpha } from './color.ts'
 import { getImage } from './image-store.ts'
 import { HOST_SELECTORS, THIRD_PARTY_SELECTORS } from './host-selectors.ts'
 import { getVideo } from './video-store.ts'
+import { createComposerCutoff, type ComposerCutoffHandle } from './composer-cutoff.ts'
 
 /** Background layer element id (the stylesheet targets it). */
 export const BG_LAYER_ID = 'dsw-appearance-bg'
@@ -578,6 +579,7 @@ export class AppearanceApplier {
   private reducedTransparency = false
   private readonly reducedMotionQuery: MediaQueryList | undefined
   private readonly reducedTransparencyQuery: MediaQueryList | undefined
+  private readonly composerCutoff: ComposerCutoffHandle
 
   private readonly onVisibilityChange = (): void => {
     if (!this.disposed && this.lastSettings.enabled) {
@@ -622,6 +624,7 @@ export class AppearanceApplier {
     this.layer = document.createElement('div')
     this.layer.id = BG_LAYER_ID
     document.body.prepend(this.layer)
+    this.composerCutoff = createComposerCutoff(document)
 
     if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
       this.reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -686,6 +689,11 @@ export class AppearanceApplier {
     } else {
       document.documentElement.removeAttribute('data-dsw-translucent-surface')
     }
+    // Both attributes mark the cases where DSH's composer-seat mask
+    // (a gradient to --dsw-alias-bg-base) no longer hides scrolled transcript.
+    this.composerCutoff.setActive(
+      hasMedia || (typeof value.surfaceAlpha === 'number' && value.surfaceAlpha < 1),
+    )
     const effectiveSidebarAlpha = typeof value.sidebarAlpha === 'number'
       ? value.sidebarAlpha
       : (value.sidebarOpaque ? 1 : value.surfaceAlpha)
@@ -1130,6 +1138,7 @@ export class AppearanceApplier {
 
   /** Retract every DOM node, token override, CSS variable, and attribute owned by this applier. */
   private retract(): void {
+    this.composerCutoff.setActive(false)
     this.imageReqId += 1
     this.videoReqId += 1
     this.removeOverrides?.()
@@ -1171,5 +1180,6 @@ export class AppearanceApplier {
     this.reducedMotionQuery?.removeEventListener?.('change', this.onReducedMotionChange)
     this.reducedTransparencyQuery?.removeEventListener?.('change', this.onReducedTransparencyChange)
     this.retract()
+    this.composerCutoff.dispose()
   }
 }

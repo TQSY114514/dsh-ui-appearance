@@ -186,6 +186,7 @@ src/
 └── client/
     ├── index.ts              # apply():localStorage 持久化、插槽注册
     ├── applier.ts            # DOM 应用器(token 覆写、三层背景、双向遮罩、毛玻璃)
+    ├── composer-cutoff.ts    # 粘性输入区顶沿的聊天流渐隐裁切(叶级 mask, 保护 backdrop-filter)
     ├── host-selectors.ts     # 宿主与兼容第三方皮肤 DOM 选择器清单
     ├── tokens.ts             # 颜色角色 → token 映射、双模式预设、半透明烘焙
     ├── color.ts              # hex / rgba / WCAG 对比度 / OKLCH 感知色域转换

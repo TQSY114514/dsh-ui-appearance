@@ -2,6 +2,15 @@
 
 本插件的版本演进记录。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### Fixed
+
+- **壁纸 / 半透明模式下输入框下方统计行透出聊天记录**：
+  - 宿主用 `--dsw-alias-bg-base` 渐变遮罩粘性输入区；壁纸或 `surfaceAlpha < 1` 时该 token 失去不透明度，遮罩失效，滚动正文从输入框下方的统计/上下文数据行透出；
+  - 新增 `src/client/composer-cutoff.ts`：在活跃会话中按输入区（composer seat）顶沿对 `[data-chat-flow]` 做叶级 `mask-image` 渐隐裁切，按需下降到玻璃气泡/代码块自身，避免在祖先上生成 Backdrop Root 破坏 `backdrop-filter`；滚到底、hero/settling、禁用与卸载时完整恢复；
+  - 不新增不透明底色，输入区与统计行仍透出壁纸；补齐 `composer-cutoff` 单测与 Chromium 滚动回归用例。
+
 ## [0.2.1] - 2026-12-19
 
 ### Added

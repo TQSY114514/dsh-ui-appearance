@@ -94,6 +94,14 @@ export const HOST_SELECTORS = {
 
   /** Composer input card (frosted via `::before` so overlays are never clipped). */
   composerCard: ':is([data-composer-card], [class*="_card"]:has([class*="_input"]))',
+  /** Sticky composer seat wrapping the input card and statistics dock. */
+  composerSeat: '[data-composer-seat]',
+  /** Chat transcript column inside the conversation scrollport. */
+  chatFlow: '[data-chat-flow]',
+  /** Conversation content root (carries the hero / settling / active phase). */
+  conversationContent: '[data-conversation-content]',
+  /** Conversation scrollport owning the chat transcript and sticky composer seat. */
+  conversationScroll: '[data-conversation-scroll]',
   /** Composer slash-command / trigger overlay rendered above the card. */
   composerOverlay: '[data-composer-overlay]',
 
@@ -183,6 +191,11 @@ export const HOST_DRIFT_CONTRACTS: readonly HostDriftContract[] = [
   { token: 'data-rightbar-fullscreen', kind: 'data-attribute', selectorKey: 'rightbarFullscreenCenterCol', required: true, description: 'Shell frame fullscreen rightbar attribute' },
   { token: 'data-sidebar-drawer', kind: 'data-attribute', selectorKey: 'rightbarFullscreenSidebarCol', required: false, description: 'Legacy pre-0.2.1-rc.3 narrow-viewport drawer attribute kept for backward compatibility' },
   { token: 'data-composer-card', kind: 'data-attribute', selectorKey: 'composerCard', required: true, description: 'Composer input card element attribute' },
+  { token: 'data-composer-seat', kind: 'data-attribute', selectorKey: 'composerSeat', required: true, description: 'Sticky composer seat wrapping the input card and statistics dock' },
+  { token: 'data-chat-flow', kind: 'data-attribute', selectorKey: 'chatFlow', required: true, description: 'Chat transcript column inside the conversation scrollport' },
+  { token: 'data-conversation-content', kind: 'data-attribute', selectorKey: 'conversationContent', required: true, description: 'Conversation content root carrying the phase attribute' },
+  { token: 'data-conversation-scroll', kind: 'data-attribute', selectorKey: 'conversationScroll', required: true, description: 'Conversation scrollport owning the chat flow and composer seat' },
+  { token: 'data-content-phase', kind: 'data-attribute', selectorKey: 'conversationContent', required: true, description: 'Conversation phase (hero / settling / active)' },
   { token: 'data-composer-overlay', kind: 'data-attribute', selectorKey: 'composerOverlay', required: true, description: 'Composer overlay slot attribute' },
   { token: 'data-menu-material', kind: 'data-attribute', selectorKey: 'menuMaterial', required: true, description: 'MenuSurface material element attribute' },
   { token: 'data-trigger-menu', kind: 'data-attribute', selectorKey: 'menuContainers', required: true, description: 'Slash/input trigger menu attribute' },

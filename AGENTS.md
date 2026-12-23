@@ -24,6 +24,7 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
   - `AppearanceCustomizerRow.tsx` + `.module.css`：设置面板 UI。
   - `tokens.ts`：`--dsw-*` token 系统覆写（颜色/透明/毛玻璃的核心）。
   - `applier.ts`：把设置应用到 CSS 变量与局部作用域样式。
+  - `composer-cutoff.ts`：在活跃会话中按粘性输入区（composer seat）顶沿对 `[data-chat-flow]` 做叶级 `mask-image` 渐隐裁切，防止聊天记录透出输入框与统计行（保护 `backdrop-filter`，滚到底/禁用/卸载时恢复）。
   - `host-selectors.ts`：宿主与兼容第三方皮肤 DOM 选择器清单。
   - `color.ts` / `color-scheme.ts`：OKLCH 感知色域转换、颜色角计算、深浅色模式适配、v1/v2 配置快照与材质预设。
   - `blob-db.ts` / `image-store.ts` / `video-store.ts`：图片与视频背景 IndexedDB Blob 存储（上限 200MB，避开 localStorage 配额）。
@@ -98,6 +99,9 @@ DeepSeek Harness WebUI 的外观自定义插件：主题色板、壁纸/视频�
 - **全局前景色与信息按钮 Token 作用域隔离（v0.1.30）**：
   - 全局 `--dsw-alias-label-primary-foreground` 是宿主用于反白 `--dsw-alias-label-primary`（如 `QuestionComposer` 复选框底色）的反色前景色，绝不能由 `accent` 覆写，必须严格跟随 `--dsw-alias-label-primary`；强调色实底控件的对比文字色须通过 `accentOnInk` + `data-dsw-accent-ink-{light,dark}` 局部作用域注入。
   - `--dsw-alias-button-info-fill` 与 `--dsw-alias-button-primary-fill` 同时被宿主组件用作文本/图标 `color`（如 `QuestionComposer` `.badge`「推荐」标签与 `DirectoryBrowser` `.rowIconSelected`），全局 token 必须保持不透明，仅通过 `composerButtonColors` + `data-dsw-translucent-input` 在输入框卡片内烘焙 `inputAlpha` 半透明。
+- **粘性输入区渐变遮罩与聊天记录透出**：
+  - 宿主用 `linear-gradient(transparent, --dsw-alias-bg-base)` 遮住滚到 composer seat 背后的正文；壁纸/半透明使该 token 失去不透明度后，不能给 dock/seat 补不透明底色（会盖住壁纸，也破坏输入框透明度），应在活跃会话中按 seat 顶沿对 `[data-chat-flow]` 做叶级 `mask-image` 渐隐裁切（`composer-cutoff.ts`）。
+  - 绝不在 `[data-chat-flow]` 或任何玻璃气泡/代码块祖先上整体设置 `mask` / `clip-path`（会生成 Backdrop Root，使 `backdrop-filter` 采样不到壁纸）；应下降到叶级，mask 只落在玻璃表面自身（自身 mask 不影响自身 backdrop-filter）。滚到底、hero/settling、禁用/卸载时恢复原 inline mask。
 
 ## Before changing X, read Y
 
