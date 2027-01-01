@@ -6,7 +6,7 @@ import { createAppearanceRowStore } from '../src/client/settings-store.ts'
 describe('createAppearanceRowStore', () => {
   it('init shape: stock settings with revision at -1', () => {
     const store = createAppearanceRowStore().create()
-    expect(store.getSnapshot()).toEqual({ settings: DEFAULT_SETTINGS, revision: -1, canUndo: false, videoPlaybackError: false })
+    expect(store.getSnapshot()).toEqual({ settings: DEFAULT_SETTINGS, revision: -1, undoAt: null, videoPlaybackError: false })
   })
 
   it('setVideoPlaybackError records the applier-reported decode failure', () => {

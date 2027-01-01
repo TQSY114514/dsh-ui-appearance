@@ -161,8 +161,7 @@ export function AppearanceCustomizerRow({
   applyPreset, applyColors, resetAll, undo,
 }: AppearanceCustomizerComponentProps) {
   const settings = useStore(s => s.settings)
-  const canUndo = useStore(s => s.canUndo)
-  const [undoAt, setUndoAt] = useState<'theme' | 'snapshot' | 'reset'>('theme')
+  const undoAt = useStore(s => s.undoAt)
   const videoPlaybackError = useStore(s => s.videoPlaybackError)
   const [schemeOpen, setSchemeOpen] = useState(false)
   const [schemeDraft, setSchemeDraft] = useState('')
@@ -259,7 +258,6 @@ export function AppearanceCustomizerRow({
     }
   }
   const onPresetClick = (presetId: string): void => {
-    setUndoAt('theme')
     if (applyModePreset) {
       applyModePreset(activeMode, presetId)
     } else {
@@ -290,7 +288,6 @@ export function AppearanceCustomizerRow({
     colors?: Partial<Record<AppearanceRole, string>>
     appearance?: Partial<AppearanceVisualSettings>
   }): void => {
-    setUndoAt('snapshot')
     const hasLight = payload.light !== undefined
     const hasDark = payload.dark !== undefined
     const hasColors = payload.colors !== undefined && Object.keys(payload.colors).length > 0
@@ -384,7 +381,7 @@ export function AppearanceCustomizerRow({
     set('backgroundPositionY', y)
   }
 
-  const undoButton = canUndo && (
+  const undoButton = (
     <button type="button" className={css.undo} onClick={() => { cancel(); undo() }}>
       {t('actions.undo')}
     </button>
@@ -719,10 +716,10 @@ export function AppearanceCustomizerRow({
           </div>
 
           <div className={css.footer}>
-            <button type="button" className={css.ghostButton} onClick={() => { setUndoAt('reset'); resetMode?.(activeMode) }}>
+            <button type="button" className={css.ghostButton} onClick={() => { resetMode?.(activeMode) }}>
               {t('actions.resetMode')}
             </button>
-            <button type="button" className={css.ghostButton} onClick={() => { cancel(); setUndoAt('reset'); resetAll() }}>
+            <button type="button" className={css.ghostButton} onClick={() => { cancel(); resetAll() }}>
               {t('actions.reset')}
             </button>
             {undoAt === 'reset' && undoButton}

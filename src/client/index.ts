@@ -22,7 +22,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { AppearanceCustomizerInjected } from './AppearanceCustomizerRow.tsx'
 import { AppearanceCustomizerRow } from './AppearanceCustomizerRow.tsx'
-import { createAppearanceRowStore } from './settings-store.ts'
+import { createAppearanceRowStore, type UndoLocation } from './settings-store.ts'
 import { en, zh, type AppearanceKey } from './locales.ts'
 import {
   APPEARANCE_ROLES, DEFAULT_SETTINGS, DEFAULT_LIGHT_THEME, DEFAULT_DARK_THEME, sanitizeSettings,
@@ -136,7 +136,8 @@ export function apply(ctx: ClientContext): void {
   let lastPersistedRaw: string | null = readRawStorage() ?? null
   let current: AppearanceSettings = parseStoredSettings(lastPersistedRaw)
   let revision = 0
-  let undoState: AppearanceSettings | undefined
+  type UndoSnapshot = { settings: AppearanceSettings; location: UndoLocation }
+  let undoState: UndoSnapshot | undefined
   let migratedImageKey: string | undefined
   let undoDeadline = 0
   let undoTimer: ReturnType<typeof setTimeout> | undefined
@@ -179,7 +180,7 @@ export function apply(ctx: ClientContext): void {
 
   const publish = (): void => {
     revision += 1
-    bound?.sync(current, revision, undoState !== undefined)
+    bound?.sync(current, revision, undoState?.location ?? null)
     scheduleApply()
   }
 
@@ -229,12 +230,12 @@ export function apply(ctx: ClientContext): void {
   }
   const flushPendingMediaDeletes = (): void => {
     for (const key of pendingDeleteImages) {
-      if (key === undoState?.backgroundImage) continue
+      if (key === undoState?.settings.backgroundImage) continue
       pendingDeleteImages.delete(key)
       if (key !== current.backgroundImage) discardMedia('image', key)
     }
     for (const key of pendingDeleteVideos) {
-      if (key === undoState?.backgroundVideo) continue
+      if (key === undoState?.settings.backgroundVideo) continue
       pendingDeleteVideos.delete(key)
       if (key !== current.backgroundVideo) discardMedia('video', key)
     }
@@ -282,12 +283,12 @@ export function apply(ctx: ClientContext): void {
     clearUndo()
     if (mediaPersisted(readRawStorage())) flushPendingMediaDeletes()
     revision += 1
-    bound?.sync(current, revision, false)
+    bound?.sync(current, revision, null)
   }
 
-  const commit = (previous?: AppearanceSettings | 'preserve'): boolean => {
+  const commit = (previous?: UndoSnapshot | 'preserve'): boolean => {
     const serialized = JSON.stringify(current)
-    if (previous !== 'preserve' && (!previous || JSON.stringify(previous) !== serialized)) {
+    if (previous !== 'preserve' && (!previous || JSON.stringify(previous.settings) !== serialized)) {
       clearUndo()
       if (previous) {
         undoState = previous
@@ -340,7 +341,9 @@ export function apply(ctx: ClientContext): void {
         syncLatestStoredBase()
         const legacy = current.backgroundImage
         migratedImageKey = key
-        if (undoState?.backgroundImage === legacy) undoState = { ...undoState, backgroundImage: key }
+        if (undoState?.settings.backgroundImage === legacy) {
+          undoState.settings = { ...undoState.settings, backgroundImage: key }
+        }
         current = { ...current, backgroundImage: key }
         commit('preserve')
         flushApply()
@@ -383,7 +386,7 @@ export function apply(ctx: ClientContext): void {
     }
     try {
       const raw = sessionStorage.getItem(RELOAD_CLEANUP_KEY)
-      if (raw && mediaPersisted(lastPersistedRaw)) {
+      if (raw) {
         const pending = JSON.parse(raw)
         if (Array.isArray(pending?.images)) {
           for (const key of pending.images) if (typeof key === 'string') queueImageDelete(key)
@@ -391,8 +394,14 @@ export function apply(ctx: ClientContext): void {
         if (Array.isArray(pending?.videos)) {
           for (const key of pending.videos) if (typeof key === 'string') queueVideoDelete(key)
         }
+        // The journal contains only previously committed deletions. Missing
+        // or legacy settings are valid. Never guess if storage is inaccessible.
+        const stored = readRawStorage()
+        if (stored !== undefined && stored !== lastPersistedRaw) adoptStored(stored)
         retainActiveMedia()
-        flushPendingMediaDeletes()
+        for (const key of pendingDeleteImages) deletingImages.add(key)
+        for (const key of pendingDeleteVideos) deletingVideos.add(key)
+        if (stored !== undefined) flushPendingMediaDeletes()
         checkpoint()
       }
     } catch { /* Missing or malformed cleanup data must not block registration. */ }
@@ -511,7 +520,8 @@ export function apply(ctx: ClientContext): void {
     }
     const previous = current
     current = next
-    commit(prevImage === next.backgroundImage && prevVideo === next.backgroundVideo ? previous : undefined)
+    const sameMedia = prevImage === next.backgroundImage && prevVideo === next.backgroundVideo
+    commit(sameMedia ? { settings: previous, location: 'snapshot' } : undefined)
     flushApply()
   }
   const setModeRole = (mode: ThemeMode, role: AppearanceRole, value: string): void => {
@@ -610,7 +620,7 @@ export function apply(ctx: ClientContext): void {
     patch.preset = id
     const previous = current
     current = patch
-    commit(previous)
+    commit({ settings: previous, location: 'theme' })
     flushApply()
   }
   const applyModeColors = (mode: ThemeMode, colors: Partial<Record<AppearanceRole, string>>): void => {
@@ -638,7 +648,7 @@ export function apply(ctx: ClientContext): void {
     patch.preset = 'default'
     const previous = current
     current = patch
-    commit(previous)
+    commit({ settings: previous, location: 'reset' })
     flushApply()
   }
   const applyPreset = (id: string): void => {
@@ -658,7 +668,7 @@ export function apply(ctx: ClientContext): void {
       ...defaultClone(),
       preset: 'default',
     }
-    commit(previous)
+    commit({ settings: previous, location: 'reset' })
     flushApply()
   }
 
@@ -669,7 +679,7 @@ export function apply(ctx: ClientContext): void {
       publish()
       return
     }
-    current = undoState
+    current = undoState.settings
     retainActiveMedia()
     commit()
     flushApply()

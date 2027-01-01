@@ -417,7 +417,7 @@ describe('AppearanceCustomizerRow', () => {
     fireEvent.change(input, { target: { value: 'https://example.com/new.mp4' } })
     await act(async () => { fail() })
     expect(screen.queryByText('Retry download')).toBeNull()
-    act(() => { store.actions.sync(store.getSnapshot().settings, 1, true) })
+    act(() => { store.actions.sync(store.getSnapshot().settings, 1, 'theme') })
     fetchSpy.mockImplementationOnce(() => new Promise(() => {}))
     fireEvent.keyDown(input, { key: 'Enter' })
     fireEvent.click(screen.getByText('actions.undo'))

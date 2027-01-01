@@ -96,22 +96,22 @@ describe('apply write path (localStorage)', () => {
     const { face, store } = mount()
     face.setVideo('clip')
     face.resetAll()
-    expect(store.getSnapshot().canUndo).toBe(true)
+    expect(store.getSnapshot().undoAt).not.toBeNull()
     expect(del).not.toHaveBeenCalled()
     face.undo!()
     expect(storedSettings()?.backgroundVideo).toBe('clip')
-    expect(store.getSnapshot().canUndo).toBe(false)
+    expect(store.getSnapshot().undoAt).toBeNull()
     expect(del).not.toHaveBeenCalled()
     face.resetAll()
     face.set('surfaceAlpha', 0.6)
     expect(del).toHaveBeenCalledWith('clip')
-    expect(store.getSnapshot().canUndo).toBe(false)
+    expect(store.getSnapshot().undoAt).toBeNull()
   })
 
   it('invalidates snapshot undo if another tab has written newer settings', () => {
     const { face, store } = mount()
     face.applyPatch!({ light: { accent: '#123456' } })
-    expect(store.getSnapshot().canUndo).toBe(true)
+    expect(store.getSnapshot().undoAt).not.toBeNull()
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, surfaceAlpha: 0.3 }))
     face.undo!()
     expect(store.getSnapshot().settings.surfaceAlpha).toBe(0.3)
@@ -129,7 +129,7 @@ describe('apply write path (localStorage)', () => {
         ...DEFAULT_SETTINGS, surfaceAlpha: 0.7, backgroundVideo: key === 'restored' ? key : '',
       }))
       window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
-      expect(store.getSnapshot().canUndo).toBe(false)
+      expect(store.getSnapshot().undoAt).toBeNull()
       if (key === 'restored') {
         expect(del).not.toHaveBeenCalled()
         face.setVideo(null)
@@ -148,7 +148,7 @@ describe('apply write path (localStorage)', () => {
       const quota = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota') })
       face.resetAll()
       vi.advanceTimersByTime(15000)
-      expect(store.getSnapshot().canUndo).toBe(false)
+      expect(store.getSnapshot().undoAt).toBeNull()
       expect(del).not.toHaveBeenCalled()
       quota.mockRestore()
       face.set('surfaceAlpha', 0.6)
@@ -161,12 +161,12 @@ describe('apply write path (localStorage)', () => {
   it('keeps undo across no-op resets and cached navigation and handles position-only snapshots', () => {
     const { store, face } = mount()
     face.applyPatch!({ backgroundPositionX: 10 })
-    expect(store.getSnapshot().canUndo).toBe(true)
+    expect(store.getSnapshot().undoAt).not.toBeNull()
     face.resetAll()
     face.resetAll()
     window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
-    expect(store.getSnapshot().canUndo).toBe(true)
+    expect(store.getSnapshot().undoAt).not.toBeNull()
     face.undo!()
     expect(storedSettings()?.backgroundPositionX).toBe(10)
   })
@@ -214,7 +214,7 @@ describe('apply write path (localStorage)', () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, glassBlur: 8 }))
     face.resetAll()
     window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
-    expect(store.getSnapshot().canUndo).toBe(true)
+    expect(store.getSnapshot().undoAt).not.toBeNull()
     face.undo()
     expect(storedSettings()?.glassBlur).toBe(8)
   })
@@ -228,9 +228,9 @@ describe('apply write path (localStorage)', () => {
       window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
       vi.setSystemTime(Date.now() + 13000)
       window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
-      expect(store.getSnapshot().canUndo).toBe(true)
+      expect(store.getSnapshot().undoAt).not.toBeNull()
       vi.advanceTimersByTime(2000)
-      expect(store.getSnapshot().canUndo).toBe(false)
+      expect(store.getSnapshot().undoAt).toBeNull()
     } finally {
       vi.useRealTimers()
     }
@@ -262,6 +262,28 @@ describe('apply write path (localStorage)', () => {
     face.setImage({ url: 'replacement', imageDark: true })
     expect(face.backgroundMatches(legacy, '')).toBe(false)
   })
+
+  it('keeps the undo location tied to the last effective change', () => {
+    const { store, face } = mount()
+    face.applyModePreset!('light', 'default')
+    face.applyPatch!({ surfaceAlpha: 0.42 })
+    expect(store.getSnapshot().undoAt).toBe('snapshot')
+    face.applyModePreset!('light', 'default')
+    expect(store.getSnapshot().undoAt).toBe('snapshot')
+    face.undo()
+    expect(storedSettings()?.surfaceAlpha).toBe(1)
+  })
+
+  it.each([null, '{"accent":"#123456"}', '{"backgroundImage":"live"}'])(
+    'replays cleanup against missing or legacy settings %s without deleting live keys', raw => {
+      if (raw !== null) localStorage.setItem(STORAGE_KEY, raw)
+      sessionStorage.setItem('dsh-ui-appearance.reload-cleanup', JSON.stringify({ images: ['old', 'live'] }))
+      const del = vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
+      mount()
+      expect(del).toHaveBeenCalledWith('old')
+      if (raw?.includes('live')) expect(del).not.toHaveBeenCalledWith('live')
+    },
+  )
 
   it('boots with the persisted section', () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, accent: '#112233' }))
