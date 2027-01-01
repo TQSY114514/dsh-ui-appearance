@@ -32,7 +32,7 @@ import { APPEARANCE_PRESETS, LIGHT_PRESETS, DARK_PRESETS } from './tokens.ts'
 import { AppearanceApplier } from './applier.ts'
 import { deleteImage, saveImage } from './image-store.ts'
 import { deleteVideo } from './video-store.ts'
-import { inspectBackground } from './blob-db.ts'
+import { inspectBackground, newBlobKey } from './blob-db.ts'
 
 export type { AppearanceCustomizerComponentProps, AppearanceCustomizerInjected } from './AppearanceCustomizerRow.tsx'
 export type { AppearanceRowState } from './settings-store.ts'
@@ -208,28 +208,40 @@ export function apply(ctx: ClientContext): void {
     pendingDeleteVideos.delete(current.backgroundVideo)
   }
 
-  const readCleanupJournal = (): { images: Set<string>; videos: Set<string> } => {
+  const readCleanupJournal = (): { images: Map<string, string>; videos: Map<string, string> } => {
     const raw = sessionStorage.getItem(RELOAD_CLEANUP_KEY)
-    let parsed: { images?: unknown; videos?: unknown } | null = null
+    let parsed: { images?: unknown; videos?: unknown; imageOwners?: unknown; videoOwners?: unknown } | null = null
     try { parsed = raw ? JSON.parse(raw) : null } catch { /* Rewrite malformed journal data. */ }
-    const keys = (value: unknown): Set<string> => new Set(
-      Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string') : [],
-    )
-    return { images: keys(parsed?.images), videos: keys(parsed?.videos) }
+    const keys = (value: unknown, owners: unknown): Map<string, string> => {
+      const records = new Map<string, string>()
+      if (!Array.isArray(value)) return records
+      for (const key of value) {
+        if (typeof key !== 'string') continue
+        const token = owners && typeof owners === 'object' && Object.hasOwn(owners, key)
+          ? (owners as Record<string, unknown>)[key] : undefined
+        records.set(key, typeof token === 'string' ? token : '')
+      }
+      return records
+    }
+    return {
+      images: keys(parsed?.images, parsed?.imageOwners),
+      videos: keys(parsed?.videos, parsed?.videoOwners),
+    }
   }
-  let cleanupDisposed = false
   // Update one key so a completion from an older instance cannot erase work
-  // added to the journal after that instance started.
-  const checkpoint = (kind: 'image' | 'video', key: string, pending: boolean): void => {
+  // added to the journal or a newer attempt for the same key.
+  const checkpoint = (kind: 'image' | 'video', key: string, token: string | null, expected?: string): void => {
     if (key === '') return
     try {
       const { images, videos } = readCleanupJournal()
       const keys = kind === 'image' ? images : videos
-      if (pending) keys.add(key)
+      if (expected !== undefined && keys.get(key) !== expected) return
+      if (token !== null) keys.set(key, token)
       else keys.delete(key)
       if (!images.size && !videos.size) sessionStorage.removeItem(RELOAD_CLEANUP_KEY)
       else sessionStorage.setItem(RELOAD_CLEANUP_KEY, JSON.stringify({
-        images: [...images], videos: [...videos],
+        images: [...images.keys()], videos: [...videos.keys()],
+        imageOwners: Object.fromEntries(images), videoOwners: Object.fromEntries(videos),
       }))
     } catch { /* Session storage can be disabled or contain malformed data. */ }
   }
@@ -237,7 +249,8 @@ export function apply(ctx: ClientContext): void {
     const image = kind === 'image'
     const pending = image ? pendingDeleteImages : pendingDeleteVideos
     const remove = image ? deleteImage : deleteVideo
-    checkpoint(kind, key, true)
+    const token = newBlobKey()
+    checkpoint(kind, key, token)
     let storageUnavailable = false
     void remove(key, () => {
       const raw = readRawStorage()
@@ -251,7 +264,7 @@ export function apply(ctx: ClientContext): void {
         pending.add(key)
         return
       }
-      if (!cleanupDisposed) checkpoint(kind, key, false)
+      checkpoint(kind, key, null, token)
     }, () => { pending.add(key) })
   }
   const flushPendingMediaDeletes = (): void => {
@@ -400,7 +413,6 @@ export function apply(ctx: ClientContext): void {
     return () => {
       migration.abort()
       expireUndo()
-      cleanupDisposed = true
       if (applyRaf !== undefined) {
         cancelAnimationFrame(applyRaf)
         applyRaf = undefined
@@ -437,8 +449,8 @@ export function apply(ctx: ClientContext): void {
     try {
       const { images, videos } = readCleanupJournal()
       if (images.size || videos.size) {
-        for (const key of images) queueImageDelete(key)
-        for (const key of videos) queueVideoDelete(key)
+        for (const key of images.keys()) queueImageDelete(key)
+        for (const key of videos.keys()) queueVideoDelete(key)
         // The journal contains only previously committed deletions. Missing
         // or legacy settings are valid. Never guess if storage is inaccessible.
         const stored = readRawStorage()
@@ -448,8 +460,8 @@ export function apply(ctx: ClientContext): void {
         }
         retainActiveMedia()
         if (stored !== undefined) {
-          if (images.has(current.backgroundImage)) checkpoint('image', current.backgroundImage, false)
-          if (videos.has(current.backgroundVideo)) checkpoint('video', current.backgroundVideo, false)
+          if (images.has(current.backgroundImage)) checkpoint('image', current.backgroundImage, null)
+          if (videos.has(current.backgroundVideo)) checkpoint('video', current.backgroundVideo, null)
           flushPendingMediaDeletes()
         }
       }

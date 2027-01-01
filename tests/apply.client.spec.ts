@@ -333,13 +333,34 @@ describe('apply write path (localStorage)', () => {
     expect(completions).toHaveLength(3)
     completions[0]?.()
     await Promise.resolve()
-    expect(JSON.parse(sessionStorage.getItem(journalKey) ?? '{}').videos).toContain('new')
+    expect(JSON.parse(sessionStorage.getItem(journalKey) ?? '{}').videos).toEqual(['old', 'new'])
     completions[1]?.()
     await Promise.resolve()
     expect(JSON.parse(sessionStorage.getItem(journalKey) ?? '{}').videos).toEqual(['new'])
     completions[2]?.()
     await Promise.resolve()
     expect(sessionStorage.getItem(journalKey)).toBeNull()
+  })
+
+  it('clears an old cleanup entry when another tab restored the referenced video', async () => {
+    let complete: (() => void) | undefined
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockImplementation((_key, canDelete) =>
+      new Promise(resolve => {
+        complete = () => {
+          expect(canDelete?.()).toBe(false)
+          resolve(undefined)
+        }
+      }),
+    )
+    const { face } = mount()
+    face.discardMedia('video', 'restored')
+    while (effectDisposers.length > 0) effectDisposers.pop()?.()
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, backgroundVideo: 'restored' }))
+    complete?.()
+    await Promise.resolve()
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_SETTINGS))
+    mount()
+    expect(del).toHaveBeenCalledOnce()
   })
 
   it('retries failed cleanup of a cancelled save on the next commit', async () => {
