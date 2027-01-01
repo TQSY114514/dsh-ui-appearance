@@ -170,6 +170,32 @@ describe('apply write path (localStorage)', () => {
     }
   })
 
+  it('ends a blocked media undo attempt and ignores a late lookup after the window closes', async () => {
+    vi.useFakeTimers()
+    try {
+      let finish: (() => void) | undefined
+      vi.spyOn(blobDb, 'inspectBackground').mockImplementation((_image, _video, restore) =>
+        new Promise(resolve => {
+          finish = () => { restore(true, true); resolve() }
+        }),
+      )
+      const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+      const { face, store } = mount()
+      face.setVideo('blocked-undo')
+      face.resetAll()
+      vi.advanceTimersByTime(14999)
+      const undo = face.undo()
+      await vi.advanceTimersByTimeAsync(5000)
+      await undo
+      finish?.()
+      expect(store.getSnapshot().undoAt).toBeNull()
+      expect(storedSettings()?.backgroundVideo).toBe('')
+      expect(del).toHaveBeenCalledExactlyOnceWith('blocked-undo', expect.any(Function))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('undoes a snapshot without looking up existing media whose keys did not change', () => {
     const inspect = vi.spyOn(blobDb, 'inspectBackground')
     const { face } = mount()

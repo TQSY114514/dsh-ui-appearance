@@ -139,7 +139,7 @@ export function apply(ctx: ClientContext): void {
   let revision = 0
   type UndoSnapshot = { settings: AppearanceSettings; location: UndoLocation }
   let undoState: UndoSnapshot | undefined
-  let undoInFlight: UndoSnapshot | undefined
+  let undoInFlight: AbortController | undefined
   let migratedImageKey: string | undefined
   let undoDeadline = 0
   let undoTimer: ReturnType<typeof setTimeout> | undefined
@@ -147,6 +147,7 @@ export function apply(ctx: ClientContext): void {
     if (undoTimer !== undefined) clearTimeout(undoTimer)
     undoTimer = undefined
     undoState = undefined
+    undoInFlight?.abort()
     undoInFlight = undefined
   }
   let applier: AppearanceApplier | undefined
@@ -411,7 +412,7 @@ export function apply(ctx: ClientContext): void {
     const onPageShow = (event: PageTransitionEvent): void => {
       if (!event.persisted) return
       syncLatestStoredBase()
-      if (undoState && undoInFlight !== undoState) {
+      if (undoState && !undoInFlight) {
         clearTimeout(undoTimer)
         const remaining = undoDeadline - Date.now()
         if (remaining <= 0) expireUndo()
@@ -716,7 +717,7 @@ export function apply(ctx: ClientContext): void {
 
   const undo = (): void | Promise<void> => {
     syncLatestStoredBase()
-    if (undoInFlight && undoInFlight === undoState) return
+    if (undoInFlight) return
     if (undoState && Date.now() >= undoDeadline) expireUndo()
     if (!undoState) {
       publish()
@@ -757,11 +758,20 @@ export function apply(ctx: ClientContext): void {
       // A click within the undo window owns this attempt until the lookup settles.
       clearTimeout(undoTimer)
       undoTimer = undefined
-      undoInFlight = snapshot
-      return inspectBackground(imageToCheck, videoToCheck, restore).catch(() => {
+      const attempt = new AbortController()
+      undoInFlight = attempt
+      const timeout = setTimeout(() => { attempt.abort() }, 5000)
+      const stopped = new Promise<void>(resolve => {
+        attempt.signal.addEventListener('abort', () => { resolve() }, { once: true })
+      })
+      const lookup = inspectBackground(imageToCheck, videoToCheck, (imageExists, videoExists) => {
+        if (!attempt.signal.aborted) restore(imageExists, videoExists)
+      }, attempt.signal).catch(() => {
         // IndexedDB may be unavailable. Keep the snapshot for retry.
-      }).finally(() => {
-        if (undoInFlight !== snapshot) return
+      })
+      return Promise.race([lookup, stopped]).finally(() => {
+        clearTimeout(timeout)
+        if (undoInFlight !== attempt) return
         undoInFlight = undefined
         const remaining = undoDeadline - Date.now()
         if (remaining <= 0) expireUndo()

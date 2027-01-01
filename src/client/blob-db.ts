@@ -26,21 +26,12 @@ export const IMAGE_STORE = 'images'
 export function openBlobDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, BLOB_DB_VERSION)
-    let blocked = false
-    request.onblocked = () => {
-      blocked = true
-      reject(new Error('indexeddb upgrade blocked by another tab'))
-    }
     request.onupgradeneeded = () => {
       const db = request.result
       if (!db.objectStoreNames.contains(VIDEO_STORE)) db.createObjectStore(VIDEO_STORE)
       if (!db.objectStoreNames.contains(IMAGE_STORE)) db.createObjectStore(IMAGE_STORE)
     }
-    request.onsuccess = () => {
-      // A blocked request can still open after the older connection closes.
-      if (blocked) request.result.close()
-      else resolve(request.result)
-    }
+    request.onsuccess = () => { resolve(request.result) }
     request.onerror = () => { reject(request.error ?? new Error('indexeddb open failed')) }
   })
 }
@@ -90,8 +81,13 @@ export async function inspectBackground(
   image: string,
   video: string,
   restore: (imageExists: boolean, videoExists: boolean) => void,
+  signal: AbortSignal,
 ): Promise<void> {
   const db = await openBlobDb()
+  if (signal.aborted) {
+    db.close()
+    return
+  }
   return new Promise((resolve, reject) => {
     const transaction = db.transaction([IMAGE_STORE, VIDEO_STORE], 'readonly')
     transaction.oncomplete = () => { db.close(); resolve() }
@@ -100,6 +96,7 @@ export async function inspectBackground(
     const videoRequest = video === '' ? undefined : transaction.objectStore(VIDEO_STORE).getKey(video)
     const lastRequest = videoRequest ?? imageRequest
     const finish = (): void => {
+      if (signal.aborted) return
       restore(!imageRequest || imageRequest.result !== undefined, !videoRequest || videoRequest.result !== undefined)
     }
     if (lastRequest) lastRequest.onsuccess = finish
