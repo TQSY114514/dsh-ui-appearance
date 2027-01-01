@@ -4,6 +4,7 @@ import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type AppearanceSettings } from '../src/appearance-settings.ts'
 import { BG_LAYER_ID, STYLE_ID } from '../src/client/applier.ts'
+import * as blobDb from '../src/client/blob-db.ts'
 import { buildSnapshotObject } from '../src/client/color-scheme.ts'
 import { apply, SETTINGS_NS, STORAGE_KEY } from '../src/client/index.ts'
 import * as imageStore from '../src/client/image-store.ts'
@@ -140,6 +141,44 @@ describe('apply write path (localStorage)', () => {
     expect(storedSettings()?.glassBlur).toBe(8)
     expect(storedSettings()?.backgroundVideo).toBe(undoFirst ? key : '')
     expect((await videoStore.getVideo(key)) !== undefined).toBe(undoFirst)
+  })
+
+  it('honors a video undo clicked just before expiry even if IndexedDB answers after it', async () => {
+    vi.useFakeTimers()
+    try {
+      let finish: (() => void) | undefined
+      vi.spyOn(blobDb, 'inspectBackground').mockImplementation((_image, _video, restore) =>
+        new Promise(resolve => {
+          finish = () => { restore(true, true); resolve() }
+        }),
+      )
+      const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+      const { face, store } = mount()
+      face.setVideo('last-second')
+      face.resetAll()
+      vi.advanceTimersByTime(14999)
+      const undo = face.undo()
+      vi.advanceTimersByTime(100)
+      expect(store.getSnapshot().undoAt).toBe('reset')
+      expect(del).not.toHaveBeenCalled()
+      finish?.()
+      await undo
+      expect(storedSettings()?.backgroundVideo).toBe('last-second')
+      expect(store.getSnapshot().undoAt).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('undoes a snapshot without looking up existing media whose keys did not change', () => {
+    const inspect = vi.spyOn(blobDb, 'inspectBackground')
+    const { face } = mount()
+    face.setImage({ url: 'existing-key', imageDark: true })
+    face.applyPatch!({ glassBlur: 8 })
+    face.undo()
+    expect(inspect).not.toHaveBeenCalled()
+    expect(storedSettings()?.glassBlur).toBe(0)
+    expect(storedSettings()?.backgroundImage).toBe('existing-key')
   })
 
   it('invalidates snapshot undo if another tab has written newer settings', () => {

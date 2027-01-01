@@ -139,6 +139,7 @@ export function apply(ctx: ClientContext): void {
   let revision = 0
   type UndoSnapshot = { settings: AppearanceSettings; location: UndoLocation }
   let undoState: UndoSnapshot | undefined
+  let undoInFlight: UndoSnapshot | undefined
   let migratedImageKey: string | undefined
   let undoDeadline = 0
   let undoTimer: ReturnType<typeof setTimeout> | undefined
@@ -146,6 +147,7 @@ export function apply(ctx: ClientContext): void {
     if (undoTimer !== undefined) clearTimeout(undoTimer)
     undoTimer = undefined
     undoState = undefined
+    undoInFlight = undefined
   }
   let applier: AppearanceApplier | undefined
   // Decode failures can fire during the initial apply, before the slot has
@@ -409,7 +411,7 @@ export function apply(ctx: ClientContext): void {
     const onPageShow = (event: PageTransitionEvent): void => {
       if (!event.persisted) return
       syncLatestStoredBase()
-      if (undoState) {
+      if (undoState && undoInFlight !== undoState) {
         clearTimeout(undoTimer)
         const remaining = undoDeadline - Date.now()
         if (remaining <= 0) expireUndo()
@@ -714,6 +716,7 @@ export function apply(ctx: ClientContext): void {
 
   const undo = (): void | Promise<void> => {
     syncLatestStoredBase()
+    if (undoInFlight && undoInFlight === undoState) return
     if (undoState && Date.now() >= undoDeadline) expireUndo()
     if (!undoState) {
       publish()
@@ -721,9 +724,10 @@ export function apply(ctx: ClientContext): void {
     }
     const snapshot = undoState
     const { backgroundImage, backgroundVideo } = snapshot.settings
+    const imageToCheck = backgroundImage === current.backgroundImage ? '' : backgroundImage
+    const videoToCheck = backgroundVideo === current.backgroundVideo ? '' : backgroundVideo
     const restore = (imageExists: boolean, videoExists: boolean): void => {
       syncLatestStoredBase()
-      if (undoState && Date.now() >= undoDeadline) expireUndo()
       if (undoState !== snapshot) {
         publish()
         return
@@ -749,9 +753,19 @@ export function apply(ctx: ClientContext): void {
       publish()
       flushApply()
     }
-    if ((backgroundImage !== '' && !backgroundImage.startsWith('data:')) || backgroundVideo !== '') {
-      return inspectBackground(backgroundImage, backgroundVideo, restore).catch(() => {
+    if ((imageToCheck !== '' && !imageToCheck.startsWith('data:')) || videoToCheck !== '') {
+      // A click within the undo window owns this attempt until the lookup settles.
+      clearTimeout(undoTimer)
+      undoTimer = undefined
+      undoInFlight = snapshot
+      return inspectBackground(imageToCheck, videoToCheck, restore).catch(() => {
         // IndexedDB may be unavailable. Keep the snapshot for retry.
+      }).finally(() => {
+        if (undoInFlight !== snapshot) return
+        undoInFlight = undefined
+        const remaining = undoDeadline - Date.now()
+        if (remaining <= 0) expireUndo()
+        else undoTimer = setTimeout(expireUndo, remaining)
       })
     }
     restore(true, true)
