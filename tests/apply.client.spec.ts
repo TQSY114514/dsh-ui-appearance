@@ -78,6 +78,7 @@ function storedSettings(): AppearanceSettings | undefined {
 
 beforeEach(() => {
   localStorage.clear()
+  sessionStorage.clear()
 })
 
 afterEach(() => {
@@ -170,7 +171,7 @@ describe('apply write path (localStorage)', () => {
     expect(storedSettings()?.backgroundPositionX).toBe(10)
   })
 
-  it('retries interrupted reset cleanup on reload without deleting restored media', () => {
+  it('retains cleanup keys until the delete transaction succeeds across reloads', async () => {
     const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
     const { face } = mount()
     face.setVideo('retired')
@@ -179,6 +180,10 @@ describe('apply write path (localStorage)', () => {
     del.mockClear()
     mount()
     expect(del).toHaveBeenCalledExactlyOnceWith('retired')
+    // Another immediate reload still sees the pending deletion.
+    mount()
+    expect(del).toHaveBeenCalledTimes(2)
+    await Promise.resolve()
     del.mockClear()
     mount()
     expect(del).not.toHaveBeenCalled()
@@ -212,6 +217,50 @@ describe('apply write path (localStorage)', () => {
     expect(store.getSnapshot().canUndo).toBe(true)
     face.undo()
     expect(storedSettings()?.glassBlur).toBe(8)
+  })
+
+  it('rearms the remaining undo time after a cached page returns', () => {
+    vi.useFakeTimers()
+    try {
+      const { store, face } = mount()
+      face.set('glassBlur', 6)
+      face.resetAll()
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+      vi.setSystemTime(Date.now() + 13000)
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+      expect(store.getSnapshot().canUndo).toBe(true)
+      vi.advanceTimersByTime(2000)
+      expect(store.getSnapshot().canUndo).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('applies a remote edit first observed at undo expiry', () => {
+    vi.useFakeTimers()
+    try {
+      const { face, overrideTokens } = mount()
+      face.set('glassBlur', 6)
+      face.resetAll()
+      overrideTokens.mockClear()
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, surfaceAlpha: 0.3 }))
+      vi.advanceTimersByTime(15100)
+      expect(overrideTokens).toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('treats an inline image migration as the same background for pending uploads', async () => {
+    const legacy = 'data:image/png;base64,AAAA'
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: legacy }))
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('image'))
+    vi.spyOn(imageStore, 'saveImage').mockResolvedValueOnce('migrated')
+    const { face } = mount()
+    await vi.waitFor(() => expect(storedSettings()?.backgroundImage).toBe('migrated'))
+    expect(face.backgroundMatches(legacy, '')).toBe(true)
+    face.setImage({ url: 'replacement', imageDark: true })
+    expect(face.backgroundMatches(legacy, '')).toBe(false)
   })
 
   it('boots with the persisted section', () => {

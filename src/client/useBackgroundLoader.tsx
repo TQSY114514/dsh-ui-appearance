@@ -57,6 +57,14 @@ function BackgroundThumb(props: { token: string }) {
 
 type Source = { kind: 'image' | 'video'; file: File } | { kind: 'url'; url: string }
 
+interface LoadFailure {
+  source: Source
+  text: string
+  image: string
+  video: string
+  retrySave?: () => boolean
+}
+
 /** A single active request owns all three entry points, including the IDB save. */
 export function useBackgroundLoader(
   settings: AppearanceSettings,
@@ -68,7 +76,7 @@ export function useBackgroundLoader(
 ) {
   const active = useRef<{ controller: AbortController; image: string; video: string } | null>(null)
   const [busy, setBusy] = useState<Source['kind'] | null>(null)
-  const [failure, setFailure] = useState<{ source: Source; text: string } | null>(null)
+  const [failure, setFailure] = useState<LoadFailure | null>(null)
   const [progress, setProgress] = useState('')
   const [dragging, setDragging] = useState(false)
   const [urlDraft, setUrlDraft] = useState('')
@@ -86,10 +94,11 @@ export function useBackgroundLoader(
   }, [])
 
   useEffect(() => {
-    if (!active.current || (settings.enabled && active.current.image === settings.backgroundImage
-      && active.current.video === settings.backgroundVideo)) return
-    cancel()
-  }, [settings.backgroundImage, settings.backgroundVideo, settings.enabled, cancel])
+    const target = active.current ?? failure
+    if (!target) return
+    const changed = target.image !== settings.backgroundImage || target.video !== settings.backgroundVideo
+    if (!settings.enabled || (changed && !backgroundMatches(target.image, target.video))) cancel()
+  }, [settings.backgroundImage, settings.backgroundVideo, settings.enabled, backgroundMatches, failure, cancel])
 
   const load = async (source: Source): Promise<void> => {
     cancel()
@@ -99,6 +108,11 @@ export function useBackgroundLoader(
     active.current = { controller: request, image, video }
     const { signal } = request
     const stale = (): boolean => signal.aborted || !backgroundMatches(image, video)
+    const failSave = (image: string, video: string, retrySave: () => boolean): void => {
+      if (source.kind !== 'url' || revision === draftRevision.current) {
+        setFailure({ source, image, video, retrySave, text: t('background.urlError.storage') })
+      }
+    }
     const options = {
       signal,
       progress: (bytes: number, total: number) => {
@@ -123,7 +137,10 @@ export function useBackgroundLoader(
           discardMedia('video', key)
           return
         }
-        if (setVideo(key) === false) throw new UrlLoadFailure('storage')
+        if (!setVideo(key)) {
+          failSave('', key, () => setVideo(key))
+          return
+        }
       } else {
         const payload = source.kind === 'url' ? await loadImageFromUrl(source.url, options) : await prepareImage(source.file)
         if (stale()) return
@@ -132,24 +149,47 @@ export function useBackgroundLoader(
           discardMedia('image', key)
           return
         }
-        if (setImage({ url: key, imageDark: payload.imageDark }) === false) throw new UrlLoadFailure('storage')
-        if (payload.accent !== null) applyWallpaperPalette(payload.accent, payload.imageDark)
+        const { imageDark, accent } = payload
+        const publish = (): boolean => {
+          if (!setImage({ url: key, imageDark })) return false
+          if (accent !== null) applyWallpaperPalette(accent, imageDark)
+          return true
+        }
+        if (!publish()) {
+          failSave(key, '', publish)
+          return
+        }
       }
       if (source.kind === 'url' && revision === draftRevision.current) setUrlDraft('')
     } catch (error) {
       if (signal.aborted || (source.kind === 'url' && revision !== draftRevision.current)) return
       const code = error instanceof UrlLoadFailure ? error.code : 'storage'
-      const text = source.kind === 'url' || (error instanceof UrlLoadFailure && code === 'storage')
+      const text = source.kind === 'url'
         ? urlErrorText(code, t)
         : localErrorText(source.kind === 'video' ? 'background.videoError' : 'background.readError',
           code === 'size' || code === 'type' ? code : 'read', t)
-      setFailure({ source, text })
+      setFailure({ source, text, image, video })
     } finally {
       if (!signal.aborted) {
         active.current = null
         setBusy(null)
         setProgress('')
       }
+    }
+  }
+  const retry = (): void => {
+    if (!failure || !backgroundMatches(failure.image, failure.video)) {
+      cancel()
+      return
+    }
+    if (!failure.retrySave) {
+      void load(failure.source)
+      return
+    }
+    // The Blob is already active in memory. Retry only the settings write.
+    if (failure.retrySave()) {
+      if (failure.source.kind === 'url') setUrlDraft('')
+      setFailure(null)
     }
   }
   const loadFromUrl = (): void => {
@@ -259,7 +299,7 @@ export function useBackgroundLoader(
           </button>
         )}
         {failure && (
-          <button type="button" className={css.ghostButton} onClick={() => { void load(failure.source) }}>
+          <button type="button" className={css.ghostButton} onClick={retry}>
             {t('background.retry')}
           </button>
         )}

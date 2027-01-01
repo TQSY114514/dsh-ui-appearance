@@ -137,6 +137,7 @@ export function apply(ctx: ClientContext): void {
   let current: AppearanceSettings = parseStoredSettings(lastPersistedRaw)
   let revision = 0
   let undoState: AppearanceSettings | undefined
+  let migratedImageKey: string | undefined
   let undoDeadline = 0
   let undoTimer: ReturnType<typeof setTimeout> | undefined
   const clearUndo = (): void => {
@@ -202,20 +203,40 @@ export function apply(ctx: ClientContext): void {
     pendingDeleteVideos.delete(current.backgroundVideo)
   }
 
+  // Only keys already approved for deletion are journaled. Keep each until
+  // IndexedDB commits, even across consecutive reloads or transient failures.
+  const deletingImages = new Set<string>()
+  const deletingVideos = new Set<string>()
+  const checkpoint = (): void => {
+    try {
+      if (!deletingImages.size && !deletingVideos.size) sessionStorage.removeItem(RELOAD_CLEANUP_KEY)
+      else sessionStorage.setItem(RELOAD_CLEANUP_KEY, JSON.stringify({
+        images: [...deletingImages], videos: [...deletingVideos],
+      }))
+    } catch { /* Session storage can be disabled. */ }
+  }
+  const discardMedia = (kind: 'image' | 'video', key: string): void => {
+    const image = kind === 'image'
+    const deleting = image ? deletingImages : deletingVideos
+    const pending = image ? pendingDeleteImages : pendingDeleteVideos
+    const remove = image ? deleteImage : deleteVideo
+    deleting.add(key)
+    checkpoint()
+    void remove(key).then(() => {
+      deleting.delete(key)
+      checkpoint()
+    }, () => { pending.add(key) })
+  }
   const flushPendingMediaDeletes = (): void => {
     for (const key of pendingDeleteImages) {
       if (key === undoState?.backgroundImage) continue
       pendingDeleteImages.delete(key)
-      if (key !== current.backgroundImage) {
-        void deleteImage(key).catch(() => { pendingDeleteImages.add(key) })
-      }
+      if (key !== current.backgroundImage) discardMedia('image', key)
     }
     for (const key of pendingDeleteVideos) {
       if (key === undoState?.backgroundVideo) continue
       pendingDeleteVideos.delete(key)
-      if (key !== current.backgroundVideo) {
-        void deleteVideo(key).catch(() => { pendingDeleteVideos.add(key) })
-      }
+      if (key !== current.backgroundVideo) discardMedia('video', key)
     }
   }
 
@@ -255,7 +276,9 @@ export function apply(ctx: ClientContext): void {
   // Only release retained media when the committed state is still authoritative.
   const expireUndo = (): void => {
     if (!undoState) return
+    const before = current
     syncLatestStoredBase()
+    if (current !== before) scheduleApply()
     clearUndo()
     if (mediaPersisted(readRawStorage())) flushPendingMediaDeletes()
     revision += 1
@@ -316,6 +339,7 @@ export function apply(ctx: ClientContext): void {
       key => {
         syncLatestStoredBase()
         const legacy = current.backgroundImage
+        migratedImageKey = key
         if (undoState?.backgroundImage === legacy) undoState = { ...undoState, backgroundImage: key }
         current = { ...current, backgroundImage: key }
         commit('preserve')
@@ -323,11 +347,11 @@ export function apply(ctx: ClientContext): void {
       },
     )
     return () => {
+      expireUndo()
       if (applyRaf !== undefined) {
         cancelAnimationFrame(applyRaf)
         applyRaf = undefined
       }
-      expireUndo()
       applier?.dispose()
       applier = undefined
     }
@@ -343,30 +367,24 @@ export function apply(ctx: ClientContext): void {
       adoptStored(latestRaw)
       publish()
     }
-    // A closing document may not finish opening IndexedDB. Carry just the
-    // committed deletion keys across reload, never the media or undo snapshot.
     const onPageHide = (event: PageTransitionEvent): void => {
-      if (event.persisted || !undoState) return
-      if (mediaPersisted(readRawStorage()) && (pendingDeleteImages.size || pendingDeleteVideos.size)) {
-        try {
-          sessionStorage.setItem(RELOAD_CLEANUP_KEY, JSON.stringify({
-            images: [...pendingDeleteImages], videos: [...pendingDeleteVideos],
-          }))
-        } catch { /* Session storage can be disabled. */ }
-      }
-      expireUndo()
+      if (!event.persisted) expireUndo()
     }
     const onPageShow = (event: PageTransitionEvent): void => {
       if (!event.persisted) return
       syncLatestStoredBase()
-      if (undoState && Date.now() >= undoDeadline) expireUndo()
+      if (undoState) {
+        clearTimeout(undoTimer)
+        const remaining = undoDeadline - Date.now()
+        if (remaining <= 0) expireUndo()
+        else undoTimer = setTimeout(expireUndo, remaining)
+      }
       publish()
     }
     try {
       const raw = sessionStorage.getItem(RELOAD_CLEANUP_KEY)
       if (raw && mediaPersisted(lastPersistedRaw)) {
         const pending = JSON.parse(raw)
-        sessionStorage.removeItem(RELOAD_CLEANUP_KEY)
         if (Array.isArray(pending?.images)) {
           for (const key of pending.images) if (typeof key === 'string') queueImageDelete(key)
         }
@@ -375,6 +393,7 @@ export function apply(ctx: ClientContext): void {
         }
         retainActiveMedia()
         flushPendingMediaDeletes()
+        checkpoint()
       }
     } catch { /* Missing or malformed cleanup data must not block registration. */ }
     window.addEventListener('storage', onStorage)
@@ -518,14 +537,9 @@ export function apply(ctx: ClientContext): void {
   const backgroundMatches = (image: string, video: string): boolean => {
     const raw = readRawStorage()
     const latest = raw === undefined || raw === lastPersistedRaw ? current : parseStoredSettings(raw, current)
-    return latest.backgroundImage === image && latest.backgroundVideo === video
-  }
-  const discardMedia = (kind: 'image' | 'video', key: string): void => {
-    const remove = kind === 'image' ? deleteImage : deleteVideo
-    void remove(key).catch(() => {
-      if (kind === 'image') queueImageDelete(key)
-      else queueVideoDelete(key)
-    })
+    const sameImage = latest.backgroundImage === image
+      || (image.startsWith('data:') && latest.backgroundImage === migratedImageKey)
+    return sameImage && latest.backgroundVideo === video && latest.enabled
   }
   const setImage = (image: { url: string; imageDark: boolean } | null): boolean => {
     syncLatestStoredBase()

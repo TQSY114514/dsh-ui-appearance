@@ -162,6 +162,7 @@ export function AppearanceCustomizerRow({
 }: AppearanceCustomizerComponentProps) {
   const settings = useStore(s => s.settings)
   const canUndo = useStore(s => s.canUndo)
+  const [undoAt, setUndoAt] = useState<'theme' | 'snapshot' | 'reset'>('theme')
   const videoPlaybackError = useStore(s => s.videoPlaybackError)
   const [schemeOpen, setSchemeOpen] = useState(false)
   const [schemeDraft, setSchemeDraft] = useState('')
@@ -258,6 +259,7 @@ export function AppearanceCustomizerRow({
     }
   }
   const onPresetClick = (presetId: string): void => {
+    setUndoAt('theme')
     if (applyModePreset) {
       applyModePreset(activeMode, presetId)
     } else {
@@ -288,6 +290,7 @@ export function AppearanceCustomizerRow({
     colors?: Partial<Record<AppearanceRole, string>>
     appearance?: Partial<AppearanceVisualSettings>
   }): void => {
+    setUndoAt('snapshot')
     const hasLight = payload.light !== undefined
     const hasDark = payload.dark !== undefined
     const hasColors = payload.colors !== undefined && Object.keys(payload.colors).length > 0
@@ -381,6 +384,12 @@ export function AppearanceCustomizerRow({
     set('backgroundPositionY', y)
   }
 
+  const undoButton = canUndo && (
+    <button type="button" className={css.undo} onClick={() => { cancel(); undo() }}>
+      {t('actions.undo')}
+    </button>
+  )
+
   return (
     <div className={css.page}>
       <div className={css.pageHeader}>
@@ -403,11 +412,6 @@ export function AppearanceCustomizerRow({
         </button>
       </div>
 
-      {canUndo && (
-        <button type="button" className={css.undo} onClick={() => { cancel(); undo() }}>
-          {t('actions.undo')}
-        </button>
-      )}
       {!settings.enabled ? (
         <div className={css.disabledNotice} role="status">
           {t('toggle.disabledHint')}
@@ -443,7 +447,10 @@ export function AppearanceCustomizerRow({
           <div className={css.hint}>{t('mode.hint' as AppearanceKey)}</div>
 
           <div className={css.section}>
-            <div className={css.sectionTitle}>{t('presets.title')}</div>
+            <div className={css.sectionTitle}>
+              {t('presets.title')}
+              {undoAt === 'theme' && undoButton}
+            </div>
             <div className={css.chipRow} role="group">
               {presetsCatalog.map(preset => (
                 <button
@@ -666,7 +673,10 @@ export function AppearanceCustomizerRow({
           </div>
 
           <div className={css.section}>
-            <div className={css.sectionTitle}>{t('scheme.title')}</div>
+            <div className={css.sectionTitle}>
+              {t('scheme.title')}
+              {undoAt === 'snapshot' && undoButton}
+            </div>
             <div className={css.uploadRow}>
               <button type="button" className={css.ghostButton} onClick={() => { void doExport() }}>
                 {t('scheme.export')}
@@ -709,12 +719,13 @@ export function AppearanceCustomizerRow({
           </div>
 
           <div className={css.footer}>
-            <button type="button" className={css.ghostButton} onClick={() => { resetMode?.(activeMode) }}>
+            <button type="button" className={css.ghostButton} onClick={() => { setUndoAt('reset'); resetMode?.(activeMode) }}>
               {t('actions.resetMode')}
             </button>
-            <button type="button" className={css.ghostButton} onClick={() => { cancel(); resetAll() }}>
+            <button type="button" className={css.ghostButton} onClick={() => { cancel(); setUndoAt('reset'); resetAll() }}>
               {t('actions.reset')}
             </button>
+            {undoAt === 'reset' && undoButton}
           </div>
         </div>
       )}

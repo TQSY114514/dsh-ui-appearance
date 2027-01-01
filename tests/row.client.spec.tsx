@@ -198,7 +198,10 @@ function mount(options?: { withApplyPatch?: boolean; withApplyModeColors?: boole
     setModeRole,
     setImage,
     setVideo,
-    backgroundMatches: () => true,
+    backgroundMatches: (image, video) => {
+      const { settings } = store.getSnapshot()
+      return settings.backgroundImage === image && settings.backgroundVideo === video
+    },
     discardMedia,
     applyPreset,
     applyColors,
@@ -424,16 +427,35 @@ describe('AppearanceCustomizerRow', () => {
   })
 
   it('keeps the URL and reports a non-persisted background', async () => {
-    const { setVideo } = mount()
+    const { setVideo, store } = mount()
     const input = screen.getByLabelText('Load background from URL') as HTMLInputElement
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
       ok: true, blob: async () => new Blob(['video'], { type: 'video/mp4' }),
     } as Response)
-    setVideo.mockReturnValueOnce(false)
+    setVideo.mockImplementationOnce(() => {
+      store.actions.patch({ backgroundVideo: 'video-key-1' })
+      return false
+    })
     fireEvent.change(input, { target: { value: 'https://example.com/bg.mp4' } })
     await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
     expect(input.value).toBe('https://example.com/bg.mp4')
     expect(screen.getByText('Cannot save background')).toBeDefined()
+    fireEvent.click(screen.getByText('Retry download'))
+    expect(setVideo).toHaveBeenCalledTimes(2)
+    expect(saveVideo).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(input.value).toBe('')
+  })
+
+  it('clears stale retry after a newer background selection', async () => {
+    const { store } = mount()
+    const input = screen.getByLabelText('Load background from URL')
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('offline'))
+    fireEvent.change(input, { target: { value: 'https://example.com/bg.mp4' } })
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+    expect(screen.getByText('Retry download')).toBeDefined()
+    act(() => { store.actions.patch({ backgroundVideo: 'newer' }) })
+    expect(screen.queryByText('Retry download')).toBeNull()
   })
 
   it('aborts loading when another tab selects a different background', async () => {
