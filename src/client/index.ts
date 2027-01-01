@@ -208,25 +208,36 @@ export function apply(ctx: ClientContext): void {
     pendingDeleteVideos.delete(current.backgroundVideo)
   }
 
-  // Only keys already approved for deletion are journaled. Keep each until
-  // IndexedDB commits, even across consecutive reloads or transient failures.
-  const deletingImages = new Set<string>()
-  const deletingVideos = new Set<string>()
-  const checkpoint = (): void => {
+  const readCleanupJournal = (): { images: Set<string>; videos: Set<string> } => {
+    const raw = sessionStorage.getItem(RELOAD_CLEANUP_KEY)
+    let parsed: { images?: unknown; videos?: unknown } | null = null
+    try { parsed = raw ? JSON.parse(raw) : null } catch { /* Rewrite malformed journal data. */ }
+    const keys = (value: unknown): Set<string> => new Set(
+      Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string') : [],
+    )
+    return { images: keys(parsed?.images), videos: keys(parsed?.videos) }
+  }
+  let cleanupDisposed = false
+  // Update one key so a completion from an older instance cannot erase work
+  // added to the journal after that instance started.
+  const checkpoint = (kind: 'image' | 'video', key: string, pending: boolean): void => {
+    if (key === '') return
     try {
-      if (!deletingImages.size && !deletingVideos.size) sessionStorage.removeItem(RELOAD_CLEANUP_KEY)
+      const { images, videos } = readCleanupJournal()
+      const keys = kind === 'image' ? images : videos
+      if (pending) keys.add(key)
+      else keys.delete(key)
+      if (!images.size && !videos.size) sessionStorage.removeItem(RELOAD_CLEANUP_KEY)
       else sessionStorage.setItem(RELOAD_CLEANUP_KEY, JSON.stringify({
-        images: [...deletingImages], videos: [...deletingVideos],
+        images: [...images], videos: [...videos],
       }))
-    } catch { /* Session storage can be disabled. */ }
+    } catch { /* Session storage can be disabled or contain malformed data. */ }
   }
   const discardMedia = (kind: 'image' | 'video', key: string): void => {
     const image = kind === 'image'
-    const deleting = image ? deletingImages : deletingVideos
     const pending = image ? pendingDeleteImages : pendingDeleteVideos
     const remove = image ? deleteImage : deleteVideo
-    deleting.add(key)
-    checkpoint()
+    checkpoint(kind, key, true)
     let storageUnavailable = false
     void remove(key, () => {
       const raw = readRawStorage()
@@ -240,8 +251,7 @@ export function apply(ctx: ClientContext): void {
         pending.add(key)
         return
       }
-      deleting.delete(key)
-      checkpoint()
+      if (!cleanupDisposed) checkpoint(kind, key, false)
     }, () => { pending.add(key) })
   }
   const flushPendingMediaDeletes = (): void => {
@@ -390,6 +400,7 @@ export function apply(ctx: ClientContext): void {
     return () => {
       migration.abort()
       expireUndo()
+      cleanupDisposed = true
       if (applyRaf !== undefined) {
         cancelAnimationFrame(applyRaf)
         applyRaf = undefined
@@ -424,15 +435,10 @@ export function apply(ctx: ClientContext): void {
       publish()
     }
     try {
-      const raw = sessionStorage.getItem(RELOAD_CLEANUP_KEY)
-      if (raw) {
-        const pending = JSON.parse(raw)
-        if (Array.isArray(pending?.images)) {
-          for (const key of pending.images) if (typeof key === 'string') queueImageDelete(key)
-        }
-        if (Array.isArray(pending?.videos)) {
-          for (const key of pending.videos) if (typeof key === 'string') queueVideoDelete(key)
-        }
+      const { images, videos } = readCleanupJournal()
+      if (images.size || videos.size) {
+        for (const key of images) queueImageDelete(key)
+        for (const key of videos) queueVideoDelete(key)
         // The journal contains only previously committed deletions. Missing
         // or legacy settings are valid. Never guess if storage is inaccessible.
         const stored = readRawStorage()
@@ -441,10 +447,11 @@ export function apply(ctx: ClientContext): void {
           publish()
         }
         retainActiveMedia()
-        for (const key of pendingDeleteImages) deletingImages.add(key)
-        for (const key of pendingDeleteVideos) deletingVideos.add(key)
-        if (stored !== undefined) flushPendingMediaDeletes()
-        checkpoint()
+        if (stored !== undefined) {
+          if (images.has(current.backgroundImage)) checkpoint('image', current.backgroundImage, false)
+          if (videos.has(current.backgroundVideo)) checkpoint('video', current.backgroundVideo, false)
+          flushPendingMediaDeletes()
+        }
       }
     } catch { /* Missing or malformed cleanup data must not block registration. */ }
     window.addEventListener('storage', onStorage)

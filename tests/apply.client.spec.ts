@@ -319,6 +319,29 @@ describe('apply write path (localStorage)', () => {
     expect(face.backgroundMatches!('', '')).toBe(false)
   })
 
+  it('keeps the replacement instance cleanup journal when an old deletion finishes', async () => {
+    const completions: Array<() => void> = []
+    vi.spyOn(videoStore, 'deleteVideo').mockImplementation(() =>
+      new Promise(resolve => { completions.push(() => { resolve(undefined) }) }),
+    )
+    const journalKey = 'dsh-ui-appearance.reload-cleanup'
+    const { face: first } = mount()
+    first.discardMedia('video', 'old')
+    while (effectDisposers.length > 0) effectDisposers.pop()?.()
+    const { face: second } = mount()
+    second.discardMedia('video', 'new')
+    expect(completions).toHaveLength(3)
+    completions[0]?.()
+    await Promise.resolve()
+    expect(JSON.parse(sessionStorage.getItem(journalKey) ?? '{}').videos).toContain('new')
+    completions[1]?.()
+    await Promise.resolve()
+    expect(JSON.parse(sessionStorage.getItem(journalKey) ?? '{}').videos).toEqual(['new'])
+    completions[2]?.()
+    await Promise.resolve()
+    expect(sessionStorage.getItem(journalKey)).toBeNull()
+  })
+
   it('retries failed cleanup of a cancelled save on the next commit', async () => {
     const { face } = mount()
     const del = vi.spyOn(videoStore, 'deleteVideo').mockRejectedValueOnce(new Error('busy')).mockResolvedValue(undefined)
@@ -470,7 +493,8 @@ describe('apply write path (localStorage)', () => {
   it('applies a remote appearance picked up during cleanup replay before the row mounts', () => {
     const { ctx, overrideTokens } = fakeCtx()
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, surfaceAlpha: 0.3 }))
-    sessionStorage.setItem('dsh-ui-appearance.reload-cleanup', JSON.stringify({ images: [] }))
+    sessionStorage.setItem('dsh-ui-appearance.reload-cleanup', JSON.stringify({ images: ['retired'] }))
+    vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
     const getItem = Storage.prototype.getItem
     let settingsReads = 0
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key) {
