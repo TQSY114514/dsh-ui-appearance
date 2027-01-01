@@ -794,7 +794,7 @@ export function apply(ctx: ClientContext): void {
       set, applyPatch, setModeRole, setImage, setVideo, backgroundMatches, discardMedia,
       applyModePreset, applyModeColors, resetMode,
       applyPreset, applyColors, resetAll, undo,
-      cancelPendingUndo: () => { if (undoInFlight) expireUndo() },
+      cancelPendingUndo: () => { undoInFlight?.abort() },
     }
   }
 

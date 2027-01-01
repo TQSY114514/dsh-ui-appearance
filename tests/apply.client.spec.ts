@@ -210,6 +210,9 @@ describe('apply write path (localStorage)', () => {
     finish?.()
     await undo
     expect(storedSettings()?.backgroundVideo).toBe('')
+    expect(store.getSnapshot().undoAt).toBe('reset')
+    expect(del).not.toHaveBeenCalled()
+    face.setVideo('newer-video')
     expect(store.getSnapshot().undoAt).toBeNull()
     expect(del).toHaveBeenCalledExactlyOnceWith('older-video', expect.any(Function))
   })
