@@ -448,6 +448,11 @@
 }
 
 .sliderValue {
+  box-sizing: border-box;
+  border: 0;
+  padding: 1px 2px;
+  border-radius: 4px;
+  background: transparent;
   flex: none;
   width: 46px;
   font-size: 12px;
@@ -455,6 +460,15 @@
   color: var(--dsw-alias-label-secondary);
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+button.sliderValue {
+  cursor: text;
+}
+
+.sliderValue:hover,
+.sliderValue:focus-visible {
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .checkRow {
@@ -795,3 +809,11 @@
   transform: scale(0.95);
 }
 
+
+.undo {
+  position: sticky;
+  top: 4px;
+  z-index: 1;
+  align-self: flex-end;
+  background: var(--dsw-alias-bg-layer-2);
+}

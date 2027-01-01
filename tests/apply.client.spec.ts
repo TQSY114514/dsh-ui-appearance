@@ -90,6 +90,33 @@ afterEach(() => {
 })
 
 describe('apply write path (localStorage)', () => {
+  it('undoes a reset without deleting the restored media and expires on a later edit', () => {
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+    const { face, store } = mount()
+    face.setVideo('clip')
+    face.resetAll()
+    expect(store.getSnapshot().canUndo).toBe(true)
+    expect(del).not.toHaveBeenCalled()
+    face.undo!()
+    expect(storedSettings()?.backgroundVideo).toBe('clip')
+    expect(store.getSnapshot().canUndo).toBe(false)
+    expect(del).not.toHaveBeenCalled()
+    face.resetAll()
+    face.set('surfaceAlpha', 0.6)
+    expect(del).toHaveBeenCalledWith('clip')
+    expect(store.getSnapshot().canUndo).toBe(false)
+  })
+
+  it('invalidates snapshot undo if another tab has written newer settings', () => {
+    const { face, store } = mount()
+    face.applyPatch!({ light: { accent: '#123456' } })
+    expect(store.getSnapshot().canUndo).toBe(true)
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, surfaceAlpha: 0.3 }))
+    face.undo!()
+    expect(store.getSnapshot().settings.surfaceAlpha).toBe(0.3)
+    expect(storedSettings()?.surfaceAlpha).toBe(0.3)
+  })
+
   it('boots with the persisted section', () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, accent: '#112233' }))
     const { store } = mount()

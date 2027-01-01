@@ -66,6 +66,26 @@ describe('classifyUrl', () => {
 })
 
 describe('fetchBlob', () => {
+  it('rejects an oversized declared length before consuming the response', async () => {
+    const cancel = vi.fn(async () => {})
+    const blob = vi.fn()
+    stubFetch(() => ({
+      ok: true, headers: new Headers({ 'Content-Length': String(MAX_VIDEO_BYTES + 1) }), body: { cancel }, blob,
+    }) as unknown as Response)
+    await expect(fetchBlob('https://example.com/x.mp4')).rejects.toMatchObject({ code: 'size' })
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(blob).not.toHaveBeenCalled()
+  })
+
+  it('reports streamed bytes even without a content length', async () => {
+    stubFetch(() => new Response('abcd', { headers: { 'Content-Type': 'video/mp4' } }))
+    const progress = vi.fn()
+    const blob = await fetchBlob('https://example.com/x.mp4', { signal: new AbortController().signal, progress })
+    expect(blob.size).toBe(4)
+    expect(blob.type).toBe('video/mp4')
+    expect(progress).toHaveBeenCalledWith(4, 0)
+  })
+
   it('returns the body blob on success', async () => {
     stubFetchBlob(new Blob(['hello'], { type: 'text/plain' }))
     const blob = await fetchBlob('https://example.com/x')
@@ -77,9 +97,9 @@ describe('fetchBlob', () => {
     await expect(fetchBlob('https://example.com/x')).rejects.toMatchObject({ code: 'http' })
   })
 
-  it('maps a rejected fetch to cors (cross-origin without CORS headers)', async () => {
+  it('does not diagnose an ambiguous transport failure as CORS', async () => {
     stubFetch(() => { throw new TypeError('Failed to fetch') })
-    await expect(fetchBlob('https://example.com/x')).rejects.toMatchObject({ code: 'cors' })
+    await expect(fetchBlob('https://example.com/x')).rejects.toMatchObject({ code: 'network' })
   })
 
   it('maps an empty body to network', async () => {

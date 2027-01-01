@@ -803,15 +803,19 @@ export class AppearanceApplier {
     body.style.setProperty('--dsw-appearance-modal-overlay-dark', bakeModal(baseOvDark, modalAlpha))
     body.style.setProperty('--dsw-appearance-modal-mod-light', bakeModal(baseModLight, modalAlpha))
     body.style.setProperty('--dsw-appearance-modal-mod-dark', bakeModal(baseModDark, modalAlpha))
-    body.style.setProperty('--dsw-appearance-modal-nav-active-light', bakeModal(baseNavActiveLight, modalAlpha))
-    body.style.setProperty('--dsw-appearance-modal-nav-active-dark', bakeModal(baseNavActiveDark, modalAlpha))
-    body.style.setProperty('--dsw-appearance-modal-nav-hover-light', bakeModal(baseNavHoverLight, modalAlpha))
-    body.style.setProperty('--dsw-appearance-modal-nav-hover-dark', bakeModal(baseNavHoverDark, modalAlpha))
+    // Keep navigation feedback visible over transparent surfaces without
+    // changing the independently configured background of either container.
+    const navAlpha = Math.max(0.18, modalAlpha)
+    body.style.setProperty('--dsw-appearance-modal-nav-active-light', bakeModal(baseNavActiveLight, navAlpha))
+    body.style.setProperty('--dsw-appearance-modal-nav-active-dark', bakeModal(baseNavActiveDark, navAlpha))
+    body.style.setProperty('--dsw-appearance-modal-nav-hover-light', bakeModal(baseNavHoverLight, navAlpha))
+    body.style.setProperty('--dsw-appearance-modal-nav-hover-dark', bakeModal(baseNavHoverDark, navAlpha))
 
     // Menus & Popovers (independent popoverAlpha):
     const popoverAlpha = typeof value.popoverAlpha === 'number' && Number.isFinite(value.popoverAlpha)
       ? Math.min(1, Math.max(0, value.popoverAlpha))
       : 1
+    const hoverAlpha = Math.max(0.18, popoverAlpha)
     const basePopoverHoverLight = panelLight !== '' ? mixHex(panelLight, '#151517', 0.06) : (isFlip ? '#525257' : '#f1f3f5')
     const basePopoverHoverDark = panelDark !== '' ? mixHex(panelDark, '#ffffff', 0.12) : '#43454a'
     const basePopoverModDark = panelDark !== '' ? mixHex(panelDark, '#ffffff', 0.08) : '#43454a'
@@ -824,8 +828,8 @@ export class AppearanceApplier {
     body.style.setProperty('--dsw-appearance-popover-l3-dark', bakeModal(baseL3Dark, popoverAlpha))
     body.style.setProperty('--dsw-appearance-popover-mod-light', bakeModal(baseModLight, popoverAlpha))
     body.style.setProperty('--dsw-appearance-popover-mod-dark', bakeModal(basePopoverModDark, popoverAlpha))
-    body.style.setProperty('--dsw-appearance-popover-hover-light', bakeModal(basePopoverHoverLight, popoverAlpha))
-    body.style.setProperty('--dsw-appearance-popover-hover-dark', bakeModal(basePopoverHoverDark, popoverAlpha))
+    body.style.setProperty('--dsw-appearance-popover-hover-light', bakeModal(basePopoverHoverLight, hoverAlpha))
+    body.style.setProperty('--dsw-appearance-popover-hover-dark', bakeModal(basePopoverHoverDark, hoverAlpha))
 
     // Text selection contrast (Issue #46): write dedicated global and bubble
     // selection pairs per mode so bubble-scoped brand overrides never cause
@@ -1032,7 +1036,7 @@ export class AppearanceApplier {
     // row — otherwise the failure is indistinguishable from "no background".
     video.onerror = (): void => {
       if (this.videoEl !== video || this.videoReqId !== reqId) return
-      this.videoKey = ''
+      // Keep the failed key until the source changes. Slider updates also call syncVideo.
       this.layer.removeAttribute('data-video')
       this.teardownVideo()
       this.reportVideoError(true)

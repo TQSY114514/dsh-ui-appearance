@@ -9,7 +9,7 @@ import {
   AppearanceCustomizerRow, AppearanceSettingsSection,
   type AppearanceCustomizerComponentProps,
 } from '../src/client/AppearanceCustomizerRow.tsx'
-import { buildSnapshotObject, MATERIAL_PRESETS } from '../src/client/color-scheme.ts'
+import { buildSnapshotObject } from '../src/client/color-scheme.ts'
 import { loadSavedPresets, MAX_PRESET_NAME_LENGTH, SAVED_PRESETS_KEY } from '../src/client/saved-presets.ts'
 import { createAppearanceRowStore } from '../src/client/settings-store.ts'
 import { prepareImage } from '../src/client/image.ts'
@@ -83,6 +83,9 @@ const COPY: Record<string, string> = {
   'background.url': 'Load background from URL',
   'background.urlPlaceholder': 'Paste an image or video URL',
   'background.urlLoad': 'Load',
+  'background.urlError.storage': 'Cannot save background',
+  'background.cancel': 'Cancel download',
+  'background.retry': 'Retry download',
   'background.urlLoading': 'Loading…',
   'background.urlError.network': 'Could not load that URL — check the network or the address',
   'background.opacity': 'Image opacity',
@@ -104,11 +107,6 @@ const COPY: Record<string, string> = {
   'background.pos.50-100': 'Bottom center',
   'background.pos.100-100': 'Bottom right',
   'surface.title': 'Interface',
-  'surface.material': 'Material preset',
-  'material.solid': 'Solid',
-  'material.frosted': 'Frosted',
-  'material.translucent': 'Translucent',
-  'material.clear': 'Clear',
   'lowPower.title': 'Low-power mode',
   'lowPower.auto': 'Auto',
   'lowPower.on': 'On',
@@ -340,6 +338,54 @@ describe('AppearanceCustomizerRow', () => {
     expect(hex.value).toBe('#4176e6')
   })
 
+  it('edits percentages inline, clamps input and restores the slider default', () => {
+    const { set } = mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Panel opacity 100%' }))
+    const input = screen.getByLabelText('Panel opacity (%)')
+    fireEvent.change(input, { target: { value: '37' } })
+    expect(set).toHaveBeenLastCalledWith('surfaceAlpha', 0.37)
+    fireEvent.change(input, { target: { value: '-10' } })
+    expect(set).toHaveBeenLastCalledWith('surfaceAlpha', 0)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.doubleClick(screen.getByRole('slider', { name: 'Panel opacity' }))
+    expect(set).toHaveBeenLastCalledWith('surfaceAlpha', 1)
+  })
+
+  it('ignores duplicate Enter, aborts on cancel and preserves a newer URL draft', async () => {
+    const { setVideo } = mount()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}))
+    const input = screen.getByLabelText('Load background from URL') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'https://example.com/a.mp4' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByText('Cancel download'))
+    expect(fetchSpy.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+    fetchSpy.mockResolvedValueOnce({
+      ok: true, blob: async () => new Blob(['b'], { type: 'video/mp4' }),
+    } as Response)
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' })
+      fireEvent.change(input, { target: { value: 'https://example.com/b.mp4' } })
+    })
+    expect(setVideo).toHaveBeenCalledTimes(1)
+    expect(input.value).toBe('https://example.com/b.mp4')
+  })
+
+  it('discards a late unpublished video when a newer image wins', async () => {
+    const { setVideo, setImage } = mount()
+    let finish!: (key: string) => void
+    vi.mocked(saveVideo).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const section = screen.getByText('drop an image here').parentElement!
+    const drop = (file: File): void => { fireEvent.drop(section, { dataTransfer: { files: [file] } }) }
+    drop(new File(['a'], 'a.mp4', { type: 'video/mp4' }))
+    await act(async () => { drop(new File(['b'], 'b.png', { type: 'image/png' })) })
+    await act(async () => { finish('late-key') })
+    expect(setImage).toHaveBeenCalledTimes(1)
+    expect(setVideo).not.toHaveBeenCalled()
+    expect(deleteVideo).toHaveBeenCalledWith('late-key')
+  })
+
   it('sliders write their settings fields including bidirectional scrim', () => {
     const b = mount()
     const sliders = document.querySelectorAll('input[type="range"]')
@@ -524,41 +570,6 @@ describe('AppearanceCustomizerRow', () => {
     expect(fallback.set).toHaveBeenCalledWith('backgroundPositionY', 100)
   })
 
-  it('material preset chips apply all 7 surface tokens and reflect active match', () => {
-    const b = mount({ withApplyPatch: true })
-    const solidChip = screen.getByRole('button', { name: 'Solid' })
-    const frostedChip = screen.getByRole('button', { name: 'Frosted' })
-    const translucentChip = screen.getByRole('button', { name: 'Translucent' })
-    const clearChip = screen.getByRole('button', { name: 'Clear' })
-
-    expect(solidChip.getAttribute('aria-pressed')).toBe('true')
-    expect(frostedChip.getAttribute('aria-pressed')).toBe('false')
-    expect(clearChip.getAttribute('aria-pressed')).toBe('false')
-
-    fireEvent.click(frostedChip)
-    expect(b.applyPatch).toHaveBeenCalledWith({
-      ...MATERIAL_PRESETS.frosted,
-      sidebarOpaque: false,
-    })
-    expect(frostedChip.getAttribute('aria-pressed')).toBe('true')
-    expect(solidChip.getAttribute('aria-pressed')).toBe('false')
-
-    fireEvent.click(translucentChip)
-    expect(b.applyPatch).toHaveBeenCalledWith({
-      ...MATERIAL_PRESETS.translucent,
-      sidebarOpaque: false,
-    })
-    expect(translucentChip.getAttribute('aria-pressed')).toBe('true')
-
-    fireEvent.click(clearChip)
-    expect(b.applyPatch).toHaveBeenCalledWith({
-      ...MATERIAL_PRESETS.clear,
-      sidebarOpaque: false,
-    })
-    expect(clearChip.getAttribute('aria-pressed')).toBe('true')
-    expect(translucentChip.getAttribute('aria-pressed')).toBe('false')
-  })
-
   it('v2 snapshot import applies light, dark, and visual alphas atomically via applyPatch', () => {
     const b = mount({ withApplyPatch: true })
     fireEvent.click(screen.getByRole('button', { name: 'Import snapshot' }))
@@ -716,7 +727,13 @@ describe('AppearanceCustomizerRow', () => {
 
     expect(deleteVideo).not.toHaveBeenCalled()
     expect(b.setVideo).not.toHaveBeenCalled()
-    expect(screen.getByText('Could not load that URL — check the network or the address')).toBeDefined()
+    expect(screen.getByText('Cannot save background')).toBeDefined()
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true, blob: async () => new Blob(['video'], { type: 'video/mp4' }),
+    } as Response)
+    await act(async () => { fireEvent.click(screen.getByText('Retry download')) })
+    expect(b.setVideo).toHaveBeenCalledWith('video-key-1')
+    expect(screen.queryByText('Retry download')).toBeNull()
   })
 
   it('delegates previous video cleanup to setVideo on upload and remove without calling deleteVideo directly', async () => {
@@ -774,7 +791,7 @@ describe('AppearanceCustomizerRow', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Load' }))
       await new Promise(resolve => { setTimeout(resolve, 0) })
     })
-    expect(fetchSpy).toHaveBeenCalledWith('https://example.com/clip.mp4', { mode: 'cors' })
+    expect(fetchSpy).toHaveBeenCalledWith('https://example.com/clip.mp4', { mode: 'cors', signal: expect.any(AbortSignal) })
     expect(b.setVideo).toHaveBeenCalledWith('video-key-1')
     expect(screen.queryByText('That is not a video file')).toBeNull()
 

@@ -134,6 +134,13 @@ export function apply(ctx: ClientContext): void {
   let lastPersistedRaw: string | null = readRawStorage() ?? null
   let current: AppearanceSettings = parseStoredSettings(lastPersistedRaw)
   let revision = 0
+  let undoState: AppearanceSettings | undefined
+  let undoTimer: ReturnType<typeof setTimeout> | undefined
+  const clearUndo = (): void => {
+    if (undoTimer !== undefined) clearTimeout(undoTimer)
+    undoTimer = undefined
+    undoState = undefined
+  }
   let applier: AppearanceApplier | undefined
   // Decode failures can fire during the initial apply, before the slot has
   // bound the row's store; stash the latest state and replay it when bound.
@@ -168,7 +175,7 @@ export function apply(ctx: ClientContext): void {
 
   const publish = (): void => {
     revision += 1
-    bound?.sync(current, revision)
+    bound?.sync(current, revision, undoState !== undefined)
     scheduleApply()
   }
 
@@ -194,12 +201,14 @@ export function apply(ctx: ClientContext): void {
 
   const flushPendingMediaDeletes = (): void => {
     for (const key of pendingDeleteImages) {
+      if (key === undoState?.backgroundImage) continue
       pendingDeleteImages.delete(key)
       if (key !== current.backgroundImage) {
         void deleteImage(key)
       }
     }
     for (const key of pendingDeleteVideos) {
+      if (key === undoState?.backgroundVideo) continue
       pendingDeleteVideos.delete(key)
       if (key !== current.backgroundVideo) {
         void deleteVideo(key)
@@ -215,12 +224,27 @@ export function apply(ctx: ClientContext): void {
   const syncLatestStoredBase = (): void => {
     const latestRaw = readRawStorage()
     if (latestRaw === undefined || latestRaw === lastPersistedRaw) return
+    clearUndo()
     current = latestRaw === null ? defaultClone() : parseStoredSettings(latestRaw, current)
     lastPersistedRaw = latestRaw
     retainActiveMedia()
   }
 
-  const commit = (): void => {
+  // Only release retained media when the committed state is still authoritative.
+  const expireUndo = (): void => {
+    if (!undoState) return
+    clearUndo()
+    if (readRawStorage() === JSON.stringify(current)) flushPendingMediaDeletes()
+    revision += 1
+    bound?.sync(current, revision, false)
+  }
+
+  const commit = (previous?: AppearanceSettings): void => {
+    clearUndo()
+    if (previous && JSON.stringify(previous) !== JSON.stringify(current)) {
+      undoState = previous
+      undoTimer = setTimeout(expireUndo, 15000)
+    }
     let persisted = false
     try {
       const serialized = JSON.stringify(current)
@@ -274,6 +298,7 @@ export function apply(ctx: ClientContext): void {
         cancelAnimationFrame(applyRaf)
         applyRaf = undefined
       }
+      expireUndo()
       applier?.dispose()
       applier = undefined
     }
@@ -285,13 +310,18 @@ export function apply(ctx: ClientContext): void {
       if (event.key !== null && event.key !== STORAGE_KEY) return
       const latestRaw = readRawStorage()
       if (latestRaw === undefined) return
+      clearUndo()
       lastPersistedRaw = latestRaw
       current = latestRaw === null ? defaultClone() : parseStoredSettings(latestRaw, current)
       retainActiveMedia()
       publish()
     }
     window.addEventListener('storage', onStorage)
-    return () => { window.removeEventListener('storage', onStorage) }
+    window.addEventListener('pagehide', expireUndo)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener('pagehide', expireUndo)
+    }
   }, 'ui-appearance: storage sync')
 
   const set = (field: keyof AppearanceSettings, value: string | number | boolean): void => {
@@ -397,8 +427,12 @@ export function apply(ctx: ClientContext): void {
     if (prevVideo !== '' && prevVideo !== next.backgroundVideo) {
       queueVideoDelete(prevVideo)
     }
+    const previous = current
     current = next
-    commit()
+    // Focal-point moves and media writes are ordinary edits. A snapshot
+    // may consist solely of visual settings, without either theme.
+    const batch = Object.keys(definedPartial).some(key => key !== 'backgroundPositionX' && key !== 'backgroundPositionY')
+    commit(batch && prevImage === next.backgroundImage && prevVideo === next.backgroundVideo ? previous : undefined)
     flushApply()
   }
   const setModeRole = (mode: ThemeMode, role: AppearanceRole, value: string): void => {
@@ -486,8 +520,9 @@ export function apply(ctx: ClientContext): void {
       }
     }
     patch.preset = id
+    const previous = current
     current = patch
-    commit()
+    commit(previous)
     flushApply()
   }
   const applyModeColors = (mode: ThemeMode, colors: Partial<Record<AppearanceRole, string>>): void => {
@@ -513,8 +548,9 @@ export function apply(ctx: ClientContext): void {
       if (patch.light[role] === '' && patch.dark[role] === '') patch[role] = ''
     }
     patch.preset = 'default'
+    const previous = current
     current = patch
-    commit()
+    commit(previous)
     flushApply()
   }
   const applyPreset = (id: string): void => {
@@ -527,12 +563,25 @@ export function apply(ctx: ClientContext): void {
   }
   const resetAll = (): void => {
     syncLatestStoredBase()
+    const previous = current
     queueImageDelete(current.backgroundImage)
     queueVideoDelete(current.backgroundVideo)
     current = {
       ...defaultClone(),
       preset: 'default',
     }
+    commit(previous)
+    flushApply()
+  }
+
+  const undo = (): void => {
+    syncLatestStoredBase()
+    if (!undoState) {
+      publish()
+      return
+    }
+    current = undoState
+    retainActiveMedia()
     commit()
     flushApply()
   }
@@ -546,7 +595,7 @@ export function apply(ctx: ClientContext): void {
     return {
       set, applyPatch, setModeRole, setImage, setVideo,
       applyModePreset, applyModeColors, resetMode,
-      applyPreset, applyColors, resetAll,
+      applyPreset, applyColors, resetAll, undo,
     }
   }
 
