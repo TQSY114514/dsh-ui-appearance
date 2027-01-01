@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { isHexColor } from './color.ts'
 import css from './AppearanceCustomizerRow.module.css'
 
@@ -80,6 +80,7 @@ export function Slider(props: {
 }) {
   const { label, value, min, max, step, format, onChange } = props
   const [draft, setDraft] = useState<string | null>(null)
+  const restoreFocus = useRef(false)
   const scale = step === 1 ? 1 : 100
   const unit = scale === 1 ? 'px' : '%'
   const update = (raw: string): void => {
@@ -107,6 +108,12 @@ export function Slider(props: {
       />
       {draft === null ? (
         <button type="button" className={css.sliderValue} aria-label={`${label} ${format(value)}`}
+          ref={button => {
+            if (button && restoreFocus.current) {
+              restoreFocus.current = false
+              button.focus()
+            }
+          }}
           onClick={() => { setDraft(String(Math.round(value * scale))) }}
         >{format(value)}</button>
       ) : (
@@ -116,7 +123,11 @@ export function Slider(props: {
           onChange={event => { update(event.target.value) }}
           onBlur={() => { setDraft(null) }}
           onKeyDown={event => {
-            if (event.key === 'Enter') event.currentTarget.blur()
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              restoreFocus.current = true
+              setDraft(null)
+            }
           }}
         />
       )}

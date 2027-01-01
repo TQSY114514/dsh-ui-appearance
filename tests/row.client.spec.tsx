@@ -169,8 +169,9 @@ function mount(options?: { withApplyPatch?: boolean; withApplyModeColors?: boole
   const setModeRole = vi.fn((mode: ThemeMode, role: AppearanceRole, hex: string) => {
     store.actions.patch({ [mode]: { ...store.getSnapshot().settings[mode], [role]: hex, preset: 'custom' } })
   })
-  const setImage = vi.fn()
-  const setVideo = vi.fn()
+  const setImage = vi.fn(() => true)
+  const setVideo = vi.fn(() => true)
+  const discardMedia = vi.fn()
   const applyPreset = vi.fn()
   const applyColors = vi.fn()
   const applyModeColors = options?.withApplyModeColors
@@ -179,6 +180,7 @@ function mount(options?: { withApplyPatch?: boolean; withApplyModeColors?: boole
         store.actions.patch({ [mode]: { ...current[mode], ...colors, preset: 'custom' }, preset: 'custom' })
       })
     : undefined
+  const undo = vi.fn()
   const resetAll = vi.fn()
   const resetMode = vi.fn((mode) => {
     const cleared = { accent: '', background: '', panel: '', input: '', text: '', border: '', preset: 'default' }
@@ -196,13 +198,16 @@ function mount(options?: { withApplyPatch?: boolean; withApplyModeColors?: boole
     setModeRole,
     setImage,
     setVideo,
+    backgroundMatches: () => true,
+    discardMedia,
     applyPreset,
     applyColors,
     resetAll,
+    undo,
     resetMode,
   }
   render(<AppearanceCustomizerRow {...props} />)
-  return { store, set, applyPatch, applyModeColors, setModeRole, setImage, setVideo, applyPreset, applyColors, resetAll, resetMode }
+  return { store, set, applyPatch, applyModeColors, setModeRole, setImage, setVideo, applyPreset, applyColors, resetAll, resetMode, undo, discardMedia }
 }
 
 describe('AppearanceCustomizerRow', () => {
@@ -347,6 +352,7 @@ describe('AppearanceCustomizerRow', () => {
     fireEvent.change(input, { target: { value: '-10' } })
     expect(set).toHaveBeenLastCalledWith('surfaceAlpha', 0)
     fireEvent.keyDown(input, { key: 'Enter' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Panel opacity 100%' }))
     fireEvent.doubleClick(screen.getByRole('slider', { name: 'Panel opacity' }))
     expect(set).toHaveBeenLastCalledWith('surfaceAlpha', 1)
   })
@@ -373,7 +379,7 @@ describe('AppearanceCustomizerRow', () => {
   })
 
   it('discards a late unpublished video when a newer image wins', async () => {
-    const { setVideo, setImage } = mount()
+    const { setVideo, setImage, discardMedia } = mount()
     let finish!: (key: string) => void
     vi.mocked(saveVideo).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
     const section = screen.getByText('drop an image here').parentElement!
@@ -383,7 +389,62 @@ describe('AppearanceCustomizerRow', () => {
     await act(async () => { finish('late-key') })
     expect(setImage).toHaveBeenCalledTimes(1)
     expect(setVideo).not.toHaveBeenCalled()
-    expect(deleteVideo).toHaveBeenCalledWith('late-key')
+    expect(discardMedia).toHaveBeenCalledWith('video', 'late-key')
+  })
+
+  it('keeps a preset draft while disabled and represents a 37% scrim exactly', () => {
+    const { store } = mount()
+    fireEvent.change(screen.getByLabelText('Saved presets'), { target: { value: 'Night' } })
+    act(() => { store.actions.patch({ enabled: false }) })
+    act(() => { store.actions.patch({ enabled: true, scrim: 0.37 }) })
+    expect((screen.getByLabelText('Saved presets') as HTMLInputElement).value).toBe('Night')
+    const scrim = document.querySelectorAll<HTMLInputElement>('input[type="range"]')[2]!
+    expect(scrim.valueAsNumber).toBe(0.37)
+    expect(scrim.validity.stepMismatch).toBe(false)
+  })
+
+  it('cancels a pending background on undo and suppresses retry after editing the URL', async () => {
+    const { store, undo, setVideo } = mount()
+    const input = screen.getByLabelText('Load background from URL')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    let fail!: () => void
+    fetchSpy.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error('offline')) }))
+    fireEvent.change(input, { target: { value: 'https://example.com/old.mp4' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.change(input, { target: { value: 'https://example.com/new.mp4' } })
+    await act(async () => { fail() })
+    expect(screen.queryByText('Retry download')).toBeNull()
+    act(() => { store.actions.sync(store.getSnapshot().settings, 1, true) })
+    fetchSpy.mockImplementationOnce(() => new Promise(() => {}))
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.click(screen.getByText('actions.undo'))
+    expect(fetchSpy.mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
+    expect(undo).toHaveBeenCalledOnce()
+    expect(setVideo).not.toHaveBeenCalled()
+  })
+
+  it('keeps the URL and reports a non-persisted background', async () => {
+    const { setVideo } = mount()
+    const input = screen.getByLabelText('Load background from URL') as HTMLInputElement
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true, blob: async () => new Blob(['video'], { type: 'video/mp4' }),
+    } as Response)
+    setVideo.mockReturnValueOnce(false)
+    fireEvent.change(input, { target: { value: 'https://example.com/bg.mp4' } })
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+    expect(input.value).toBe('https://example.com/bg.mp4')
+    expect(screen.getByText('Cannot save background')).toBeDefined()
+  })
+
+  it('aborts loading when another tab selects a different background', async () => {
+    const { store } = mount()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => new Promise(() => {}))
+    const input = screen.getByLabelText('Load background from URL')
+    fireEvent.change(input, { target: { value: 'https://example.com/bg.mp4' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    act(() => { store.actions.patch({ backgroundImage: 'newer' }) })
+    expect(fetchSpy.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+    expect(screen.queryByText('Cancel download')).toBeNull()
   })
 
   it('sliders write their settings fields including bidirectional scrim', () => {
@@ -746,6 +807,7 @@ describe('AppearanceCustomizerRow', () => {
     })
     b.setVideo.mockImplementationOnce(() => {
       callOrder.push('setVideo')
+      return true
     })
 
     const input = document.querySelector('input[accept^="video/mp4"]')

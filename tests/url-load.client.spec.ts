@@ -86,6 +86,20 @@ describe('fetchBlob', () => {
     expect(progress).toHaveBeenCalledWith(4, 0)
   })
 
+  it('cancels a non-success response without downloading the error page', async () => {
+    const cancel = vi.fn(async () => {})
+    stubFetch(() => ({ ok: false, body: { cancel } }) as unknown as Response)
+    await expect(fetchBlob('https://example.com/wall.png')).rejects.toMatchObject({ code: 'http' })
+    expect(cancel).toHaveBeenCalledOnce()
+  })
+
+  it('does not compare compressed length to decoded stream progress', async () => {
+    stubFetch(() => new Response('abcd', { headers: { 'Content-Encoding': 'gzip', 'Content-Length': '2' } }))
+    const progress = vi.fn()
+    await fetchBlob('https://example.com/x.mp4', { signal: new AbortController().signal, progress })
+    expect(progress).toHaveBeenCalledWith(4, 0)
+  })
+
   it('returns the body blob on success', async () => {
     stubFetchBlob(new Blob(['hello'], { type: 'text/plain' }))
     const blob = await fetchBlob('https://example.com/x')

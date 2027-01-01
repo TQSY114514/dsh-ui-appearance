@@ -117,6 +117,103 @@ describe('apply write path (localStorage)', () => {
     expect(storedSettings()?.surfaceAlpha).toBe(0.3)
   })
 
+  it('collects reset media when a cross-tab edit invalidates undo, except restored keys', () => {
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+    const { face, store } = mount()
+    for (const key of ['restored', 'discarded']) {
+      face.setVideo(key)
+      face.resetAll()
+      expect(del).not.toHaveBeenCalled()
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        ...DEFAULT_SETTINGS, surfaceAlpha: 0.7, backgroundVideo: key === 'restored' ? key : '',
+      }))
+      window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+      expect(store.getSnapshot().canUndo).toBe(false)
+      if (key === 'restored') {
+        expect(del).not.toHaveBeenCalled()
+        face.setVideo(null)
+        del.mockClear()
+      }
+    }
+    expect(del).toHaveBeenCalledExactlyOnceWith('discarded')
+  })
+
+  it('expires undo after 15 seconds without deleting media after a failed reset write', () => {
+    vi.useFakeTimers()
+    try {
+      const del = vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
+      const { store, face } = mount()
+      face.setImage({ url: 'wallpaper', imageDark: false })
+      const quota = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota') })
+      face.resetAll()
+      vi.advanceTimersByTime(15000)
+      expect(store.getSnapshot().canUndo).toBe(false)
+      expect(del).not.toHaveBeenCalled()
+      quota.mockRestore()
+      face.set('surfaceAlpha', 0.6)
+      expect(del).toHaveBeenCalledExactlyOnceWith('wallpaper')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps undo across no-op resets and cached navigation and handles position-only snapshots', () => {
+    const { store, face } = mount()
+    face.applyPatch!({ backgroundPositionX: 10 })
+    expect(store.getSnapshot().canUndo).toBe(true)
+    face.resetAll()
+    face.resetAll()
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+    expect(store.getSnapshot().canUndo).toBe(true)
+    face.undo!()
+    expect(storedSettings()?.backgroundPositionX).toBe(10)
+  })
+
+  it('retries interrupted reset cleanup on reload without deleting restored media', () => {
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+    const { face } = mount()
+    face.setVideo('retired')
+    face.resetAll()
+    window.dispatchEvent(new PageTransitionEvent('pagehide'))
+    del.mockClear()
+    mount()
+    expect(del).toHaveBeenCalledExactlyOnceWith('retired')
+    del.mockClear()
+    mount()
+    expect(del).not.toHaveBeenCalled()
+  })
+
+  it('undoes a mode reset and rejects stale media before a storage event arrives', () => {
+    const { face } = mount()
+    face.setModeRole!('light', 'accent', '#123456')
+    face.resetMode!('light')
+    face.undo!()
+    expect(storedSettings()?.light.accent).toBe('#123456')
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, backgroundVideo: 'newer' }))
+    expect(face.backgroundMatches!('', '')).toBe(false)
+  })
+
+  it('retries failed cleanup of a cancelled save on the next commit', async () => {
+    const { face } = mount()
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockRejectedValueOnce(new Error('busy')).mockResolvedValue(undefined)
+    face.discardMedia!('video', 'cancelled')
+    await Promise.resolve()
+    face.set('glassBlur', 8)
+    expect(del).toHaveBeenCalledTimes(2)
+    expect(del).toHaveBeenLastCalledWith('cancelled')
+  })
+
+  it('does not discard a newer undo on a delayed storage notification', () => {
+    const { store, face } = mount()
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, glassBlur: 8 }))
+    face.resetAll()
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+    expect(store.getSnapshot().canUndo).toBe(true)
+    face.undo()
+    expect(storedSettings()?.glassBlur).toBe(8)
+  })
+
   it('boots with the persisted section', () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, accent: '#112233' }))
     const { store } = mount()

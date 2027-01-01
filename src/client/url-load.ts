@@ -14,7 +14,7 @@ export type UrlMediaKind = 'image' | 'video'
 const VIDEO_EXT = /\.(mp4|webm|ogv|ogg|mov|mkv|m4v)([?#]|$)/i
 
 /** User-facing failure codes for remote loads. */
-export type UrlLoadError = 'network' | 'storage' | 'http' | 'type' | 'size'
+export type UrlLoadError = 'network' | 'processing' | 'storage' | 'http' | 'type' | 'size'
 
 /** A remote-load failure carrying a user-facing code. */
 export class UrlLoadFailure extends Error {
@@ -44,23 +44,25 @@ interface DownloadOptions {
 /** Bound the decoded stream even if Content-Length is missing or inaccurate. */
 export async function fetchBlob(url: string, options?: DownloadOptions): Promise<Blob> {
   const max = classifyUrl(url) === 'video' ? MAX_VIDEO_BYTES : MAX_INPUT_BYTES
+  let bytes = 0
   try {
     const response = await fetch(url, { mode: 'cors', signal: options?.signal })
-    if (!response.ok) throw new UrlLoadFailure('http')
-    const total = Number(response.headers?.get('content-length')) || 0
-    if (total > max) {
+    const encoding = response.headers?.get('content-encoding')
+    const length = Number(response.headers?.get('content-length'))
+    // A compressed Content-Length counts transfer bytes, not decoded bytes.
+    const total = (!encoding || encoding === 'identity') && length > 0 ? length : 0
+    if (!response.ok || total > max) {
       void response.body?.cancel().catch(() => {})
-      throw new UrlLoadFailure('size')
+      throw new UrlLoadFailure(response.ok ? 'size' : 'http')
     }
     let body = response
     if (response.body) {
-      let bytes = 0
       let last = -1
       const stream = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
           bytes += chunk.byteLength
           if (bytes > max) throw new UrlLoadFailure('size')
-          const tick = Math.floor(bytes / (total > 0 ? total / 100 : 1024 * 1024))
+          const tick = total ? Math.min(99, Math.floor(bytes * 100 / total)) : Math.floor(bytes / 1048576)
           if (tick !== last) options?.progress(bytes, total)
           last = tick
           controller.enqueue(chunk)
@@ -73,6 +75,7 @@ export async function fetchBlob(url: string, options?: DownloadOptions): Promise
     if (blob.size > max) throw new UrlLoadFailure('size')
     return blob
   } catch (error) {
+    if (bytes > max) throw new UrlLoadFailure('size')
     if (error instanceof UrlLoadFailure) throw error
     // Browsers deliberately expose CORS and transport failures identically.
     throw new UrlLoadFailure('network')
@@ -113,7 +116,7 @@ export async function loadImageFromUrl(url: string, options?: DownloadOptions): 
   try {
     return await prepareImage(new File([blob], urlToName(url), { type }))
   } catch {
-    throw new UrlLoadFailure('type')
+    throw new UrlLoadFailure('processing')
   }
 }
 

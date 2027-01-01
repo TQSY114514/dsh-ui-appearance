@@ -53,6 +53,8 @@ export const inject = ['slots', 'locale', 'theme']
 
 /** localStorage key holding the whole settings section. */
 export const STORAGE_KEY = 'dsh-ui-appearance.settings'
+const RELOAD_CLEANUP_KEY = 'dsh-ui-appearance.reload-cleanup'
+const UNDO_MS = 15000
 
 /** Create a fresh clone of DEFAULT_SETTINGS with isolated nested mode objects. */
 function defaultClone(): AppearanceSettings {
@@ -111,7 +113,7 @@ function migrateLegacyImage(read: () => string, commitSwap: (key: string) => voi
       // The user picked another background (or another tab updated storage)
       // while migrating: drop our record, their choice is already persisted.
       if (read() !== legacy) {
-        void deleteImage(key)
+        await deleteImage(key)
         return
       }
       commitSwap(key)
@@ -135,6 +137,7 @@ export function apply(ctx: ClientContext): void {
   let current: AppearanceSettings = parseStoredSettings(lastPersistedRaw)
   let revision = 0
   let undoState: AppearanceSettings | undefined
+  let undoDeadline = 0
   let undoTimer: ReturnType<typeof setTimeout> | undefined
   const clearUndo = (): void => {
     if (undoTimer !== undefined) clearTimeout(undoTimer)
@@ -204,16 +207,38 @@ export function apply(ctx: ClientContext): void {
       if (key === undoState?.backgroundImage) continue
       pendingDeleteImages.delete(key)
       if (key !== current.backgroundImage) {
-        void deleteImage(key)
+        void deleteImage(key).catch(() => { pendingDeleteImages.add(key) })
       }
     }
     for (const key of pendingDeleteVideos) {
       if (key === undoState?.backgroundVideo) continue
       pendingDeleteVideos.delete(key)
       if (key !== current.backgroundVideo) {
-        void deleteVideo(key)
+        void deleteVideo(key).catch(() => { pendingDeleteVideos.add(key) })
       }
     }
+  }
+
+  // Validate only the references that authorize collection. Field order and
+  // unrelated normalization in the stored JSON must not affect cleanup.
+  const mediaPersisted = (raw: string | null | undefined): boolean => {
+    if (!raw) return false
+    try {
+      const saved = JSON.parse(raw)
+      return saved?.backgroundImage === current.backgroundImage && saved?.backgroundVideo === current.backgroundVideo
+    } catch {
+      return false
+    }
+  }
+
+  const adoptStored = (raw: string | null): void => {
+    const released = undoState
+    clearUndo()
+    current = parseStoredSettings(raw, current)
+    lastPersistedRaw = raw
+    retainActiveMedia()
+    // A remote commit may end the undo window before its timer runs.
+    if (released && mediaPersisted(raw)) flushPendingMediaDeletes()
   }
 
   /**
@@ -224,30 +249,31 @@ export function apply(ctx: ClientContext): void {
   const syncLatestStoredBase = (): void => {
     const latestRaw = readRawStorage()
     if (latestRaw === undefined || latestRaw === lastPersistedRaw) return
-    clearUndo()
-    current = latestRaw === null ? defaultClone() : parseStoredSettings(latestRaw, current)
-    lastPersistedRaw = latestRaw
-    retainActiveMedia()
+    adoptStored(latestRaw)
   }
 
   // Only release retained media when the committed state is still authoritative.
   const expireUndo = (): void => {
     if (!undoState) return
+    syncLatestStoredBase()
     clearUndo()
-    if (readRawStorage() === JSON.stringify(current)) flushPendingMediaDeletes()
+    if (mediaPersisted(readRawStorage())) flushPendingMediaDeletes()
     revision += 1
     bound?.sync(current, revision, false)
   }
 
-  const commit = (previous?: AppearanceSettings): void => {
-    clearUndo()
-    if (previous && JSON.stringify(previous) !== JSON.stringify(current)) {
-      undoState = previous
-      undoTimer = setTimeout(expireUndo, 15000)
+  const commit = (previous?: AppearanceSettings | 'preserve'): boolean => {
+    const serialized = JSON.stringify(current)
+    if (previous !== 'preserve' && (!previous || JSON.stringify(previous) !== serialized)) {
+      clearUndo()
+      if (previous) {
+        undoState = previous
+        undoDeadline = Date.now() + UNDO_MS
+        undoTimer = setTimeout(expireUndo, UNDO_MS)
+      }
     }
     let persisted = false
     try {
-      const serialized = JSON.stringify(current)
       localStorage.setItem(STORAGE_KEY, serialized)
       lastPersistedRaw = serialized
       persisted = true
@@ -259,6 +285,7 @@ export function apply(ctx: ClientContext): void {
       flushPendingMediaDeletes()
     }
     publish()
+    return persisted
   }
 
   // DOM applier: created once, retracts everything on dispose. Storage
@@ -288,8 +315,10 @@ export function apply(ctx: ClientContext): void {
       },
       key => {
         syncLatestStoredBase()
+        const legacy = current.backgroundImage
+        if (undoState?.backgroundImage === legacy) undoState = { ...undoState, backgroundImage: key }
         current = { ...current, backgroundImage: key }
-        commit()
+        commit('preserve')
         flushApply()
       },
     )
@@ -309,18 +338,52 @@ export function apply(ctx: ClientContext): void {
     const onStorage = (event: StorageEvent): void => {
       if (event.key !== null && event.key !== STORAGE_KEY) return
       const latestRaw = readRawStorage()
-      if (latestRaw === undefined) return
-      clearUndo()
-      lastPersistedRaw = latestRaw
-      current = latestRaw === null ? defaultClone() : parseStoredSettings(latestRaw, current)
-      retainActiveMedia()
+      // A delayed event may already have been reconciled before a local edit.
+      if (latestRaw === undefined || (latestRaw === lastPersistedRaw && latestRaw === JSON.stringify(current))) return
+      adoptStored(latestRaw)
       publish()
     }
+    // A closing document may not finish opening IndexedDB. Carry just the
+    // committed deletion keys across reload, never the media or undo snapshot.
+    const onPageHide = (event: PageTransitionEvent): void => {
+      if (event.persisted || !undoState) return
+      if (mediaPersisted(readRawStorage()) && (pendingDeleteImages.size || pendingDeleteVideos.size)) {
+        try {
+          sessionStorage.setItem(RELOAD_CLEANUP_KEY, JSON.stringify({
+            images: [...pendingDeleteImages], videos: [...pendingDeleteVideos],
+          }))
+        } catch { /* Session storage can be disabled. */ }
+      }
+      expireUndo()
+    }
+    const onPageShow = (event: PageTransitionEvent): void => {
+      if (!event.persisted) return
+      syncLatestStoredBase()
+      if (undoState && Date.now() >= undoDeadline) expireUndo()
+      publish()
+    }
+    try {
+      const raw = sessionStorage.getItem(RELOAD_CLEANUP_KEY)
+      if (raw && mediaPersisted(lastPersistedRaw)) {
+        const pending = JSON.parse(raw)
+        sessionStorage.removeItem(RELOAD_CLEANUP_KEY)
+        if (Array.isArray(pending?.images)) {
+          for (const key of pending.images) if (typeof key === 'string') queueImageDelete(key)
+        }
+        if (Array.isArray(pending?.videos)) {
+          for (const key of pending.videos) if (typeof key === 'string') queueVideoDelete(key)
+        }
+        retainActiveMedia()
+        flushPendingMediaDeletes()
+      }
+    } catch { /* Missing or malformed cleanup data must not block registration. */ }
     window.addEventListener('storage', onStorage)
-    window.addEventListener('pagehide', expireUndo)
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
     return () => {
       window.removeEventListener('storage', onStorage)
-      window.removeEventListener('pagehide', expireUndo)
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
     }
   }, 'ui-appearance: storage sync')
 
@@ -429,10 +492,7 @@ export function apply(ctx: ClientContext): void {
     }
     const previous = current
     current = next
-    // Focal-point moves and media writes are ordinary edits. A snapshot
-    // may consist solely of visual settings, without either theme.
-    const batch = Object.keys(definedPartial).some(key => key !== 'backgroundPositionX' && key !== 'backgroundPositionY')
-    commit(batch && prevImage === next.backgroundImage && prevVideo === next.backgroundVideo ? previous : undefined)
+    commit(prevImage === next.backgroundImage && prevVideo === next.backgroundVideo ? previous : undefined)
     flushApply()
   }
   const setModeRole = (mode: ThemeMode, role: AppearanceRole, value: string): void => {
@@ -455,7 +515,19 @@ export function apply(ctx: ClientContext): void {
     current = patch
     commit()
   }
-  const setImage = (image: { url: string; imageDark: boolean } | null): void => {
+  const backgroundMatches = (image: string, video: string): boolean => {
+    const raw = readRawStorage()
+    const latest = raw === undefined || raw === lastPersistedRaw ? current : parseStoredSettings(raw, current)
+    return latest.backgroundImage === image && latest.backgroundVideo === video
+  }
+  const discardMedia = (kind: 'image' | 'video', key: string): void => {
+    const remove = kind === 'image' ? deleteImage : deleteVideo
+    void remove(key).catch(() => {
+      if (kind === 'image') queueImageDelete(key)
+      else queueVideoDelete(key)
+    })
+  }
+  const setImage = (image: { url: string; imageDark: boolean } | null): boolean => {
     syncLatestStoredBase()
     const patch = { ...current }
     // A replacement supersedes the previous record; queue cleanup until settings
@@ -473,10 +545,11 @@ export function apply(ctx: ClientContext): void {
       patch.backgroundVideo = ''
     }
     current = patch
-    commit()
+    const persisted = commit()
     flushApply()
+    return persisted
   }
-  const setVideo = (key: string | null): void => {
+  const setVideo = (key: string | null): boolean => {
     syncLatestStoredBase()
     // A replacement or clear supersedes the previous record; queue cleanup
     // until settings persist so storage quota failures never orphan saved settings.
@@ -495,8 +568,9 @@ export function apply(ctx: ClientContext): void {
       patch.imageDark = false
     }
     current = patch
-    commit()
+    const persisted = commit()
     flushApply()
+    return persisted
   }
   const applyModePreset = (mode: ThemeMode, id: string): void => {
     syncLatestStoredBase()
@@ -576,6 +650,7 @@ export function apply(ctx: ClientContext): void {
 
   const undo = (): void => {
     syncLatestStoredBase()
+    if (undoState && Date.now() >= undoDeadline) expireUndo()
     if (!undoState) {
       publish()
       return
@@ -593,7 +668,7 @@ export function apply(ctx: ClientContext): void {
     // Replay a decode failure that landed before the row's store was bound.
     if (videoPlaybackError) actions.setVideoPlaybackError(true)
     return {
-      set, applyPatch, setModeRole, setImage, setVideo,
+      set, applyPatch, setModeRole, setImage, setVideo, backgroundMatches, discardMedia,
       applyModePreset, applyModeColors, resetMode,
       applyPreset, applyColors, resetAll, undo,
     }

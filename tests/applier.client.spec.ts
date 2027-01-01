@@ -499,15 +499,15 @@ describe('AppearanceApplier', () => {
     expect(layer.querySelector('video')).toBeNull()
   })
 
-  it('keeps menu hover and active navigation visible over transparent surfaces', () => {
+  it('honors fully transparent menu hover and active navigation in both modes', () => {
     const applier = new AppearanceApplier(fakeCtx().ctx)
     applier.apply(full({ modalAlpha: 0, popoverAlpha: 0 }))
     for (const mode of ['light', 'dark']) {
       const token = (name: string): string => document.body.style.getPropertyValue(`--dsw-appearance-${name}-${mode}`)
       expect(token('modal-l1')).toMatch(/, 0\)$/)
       expect(token('popover-l1')).toMatch(/, 0\)$/)
-      expect(token('modal-nav-active')).toMatch(/, 0\.18\)$/)
-      expect(token('popover-hover')).toMatch(/, 0\.18\)$/)
+      expect(token('modal-nav-active')).toMatch(/, 0\)$/)
+      expect(token('popover-hover')).toMatch(/, 0\)$/)
     }
     applier.dispose()
   })

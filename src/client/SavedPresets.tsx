@@ -8,7 +8,7 @@ import {
 } from './saved-presets.ts'
 
 /** Naming and managing local snapshots is independent of the active mode. */
-export function SavedPresets({ settings, t, applySnapshotPayload }: {
+export function useSavedPresets({ settings, t, applySnapshotPayload }: {
   settings: AppearanceSettings
   t: (key: AppearanceKey) => string
   applySnapshotPayload: (snapshot: SavedPreset['snapshot']) => void

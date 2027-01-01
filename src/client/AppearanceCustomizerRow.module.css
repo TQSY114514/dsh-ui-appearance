@@ -809,11 +809,25 @@ button.sliderValue {
   transform: scale(0.95);
 }
 
-
 .undo {
   position: sticky;
   top: 4px;
   z-index: 1;
   align-self: flex-end;
-  background: var(--dsw-alias-bg-layer-2);
+  flex: none;
+  box-sizing: border-box;
+  height: 30px;
+  /* Offset this button and the page gap so its removal cannot move a slider. */
+  margin-bottom: -48px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--dsw-alias-brand-primary);
+  color: var(--dsw-appearance-brand-on-ink, var(--dsw-alias-label-primary-foreground));
+  font: inherit;
+  cursor: pointer;
+}
+
+.undo:hover {
+  text-decoration: underline;
 }

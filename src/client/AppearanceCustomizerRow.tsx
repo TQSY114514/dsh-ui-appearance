@@ -25,7 +25,7 @@ import {
   exportColorScheme, parseColorScheme,
   type AppearanceVisualSettings,
 } from './color-scheme.ts'
-import { SavedPresets } from './SavedPresets.tsx'
+import { useSavedPresets } from './SavedPresets.tsx'
 import {
   LIGHT_PRESETS, DARK_PRESETS,
   BACKGROUND_BLUR_MAX, EMPHASIS_ALPHA_MAX, EMPHASIS_ALPHA_MIN, GLASS_BLUR_MAX,
@@ -43,9 +43,13 @@ export interface AppearanceCustomizerInjected {
   /** Update one role color in a specific mode (light or dark). */
   setModeRole?: (mode: ThemeMode, role: AppearanceRole, value: string) => void
   /** Set or clear the background image (null removes it). */
-  setImage: (image: { url: string; imageDark: boolean } | null) => void
+  setImage: (image: { url: string; imageDark: boolean } | null) => boolean
   /** Set or clear the background video by its IndexedDB record key. */
-  setVideo: (key: string | null) => void
+  setVideo: (key: string | null) => boolean
+  /** Check the latest persisted background even before a storage event arrives. */
+  backgroundMatches: (image: string, video: string) => boolean
+  /** Collect an unpublished record after an interrupted save. */
+  discardMedia: (kind: 'image' | 'video', key: string) => void
   /** Apply one shipped preset to a specific mode. */
   applyModePreset?: (mode: ThemeMode, id: string) => void
   /** Apply a batch of role colors to a specific mode in one write. */
@@ -58,7 +62,7 @@ export interface AppearanceCustomizerInjected {
   applyColors: (colors: Partial<Record<AppearanceRole, string>>) => void
   /** Restore every setting to its stock value. */
   resetAll: () => void
-  undo?: () => void
+  undo: () => void
 }
 
 /** Full component props: runtime share + store share + locale seat + injected face. */
@@ -152,7 +156,7 @@ function detectSystemReduced(): boolean {
  * @returns the row element tree.
  */
 export function AppearanceCustomizerRow({
-  t, useStore, set, applyPatch, setModeRole, setImage, setVideo,
+  t, useStore, set, applyPatch, setModeRole, setImage, setVideo, backgroundMatches, discardMedia,
   applyModePreset, applyModeColors, resetMode,
   applyPreset, applyColors, resetAll, undo,
 }: AppearanceCustomizerComponentProps) {
@@ -241,7 +245,7 @@ export function AppearanceCustomizerRow({
   }
 
   const { controls, cancel, dragging, setDragging, onDrop } = useBackgroundLoader(
-    settings, t, { setImage, setVideo }, applyWallpaperPalette, videoPlaybackError,
+    settings, t, { setImage, setVideo, backgroundMatches, discardMedia }, applyWallpaperPalette, videoPlaybackError,
   )
 
   const changeRole = (role: AppearanceRole, hex: string): void => {
@@ -367,6 +371,7 @@ export function AppearanceCustomizerRow({
       setSchemeError(true)
     }
   }
+  const savedPresets = useSavedPresets({ settings, t, applySnapshotPayload })
   const setFocalPosition = (x: number, y: number): void => {
     if (applyPatch) {
       applyPatch({ backgroundPositionX: x, backgroundPositionY: y })
@@ -399,7 +404,7 @@ export function AppearanceCustomizerRow({
       </div>
 
       {canUndo && (
-        <button type="button" className={clsx(css.ghostButton, css.undo)} onClick={undo}>
+        <button type="button" className={css.undo} onClick={() => { cancel(); undo() }}>
           {t('actions.undo')}
         </button>
       )}
@@ -504,7 +509,7 @@ export function AppearanceCustomizerRow({
               defaultValue={DEFAULT_SETTINGS.scrim}
               min={-1}
               max={1}
-              step={0.05}
+              step={0.01}
               format={value => (value === 0 ? '0%' : `${value > 0 ? '+' : ''}${Math.round(value * 100)}%`)}
               onChange={value => { set('scrim', value) }}
             />
@@ -700,7 +705,7 @@ export function AppearanceCustomizerRow({
                 </div>
               </div>
             )}
-            <SavedPresets settings={settings} t={t} applySnapshotPayload={applySnapshotPayload} />
+            {savedPresets}
           </div>
 
           <div className={css.footer}>

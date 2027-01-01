@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
 import { ACCEPTED_IMAGE_TYPES, MAX_INPUT_BYTES, prepareImage } from './image.ts'
-import { deleteImage, getImage, saveImage } from './image-store.ts'
-import { ACCEPTED_VIDEO_TYPES, deleteVideo, isVideoFile, MAX_VIDEO_BYTES, saveVideo } from './video-store.ts'
+import { getImage, saveImage } from './image-store.ts'
+import { ACCEPTED_VIDEO_TYPES, isVideoFile, MAX_VIDEO_BYTES, saveVideo } from './video-store.ts'
 import { classifyUrl, loadImageFromUrl, loadVideoFromUrl, urlToName, UrlLoadFailure, type UrlLoadError } from './url-load.ts'
 import type { AppearanceKey } from './locales.ts'
 import css from './AppearanceCustomizerRow.module.css'
@@ -61,68 +61,85 @@ type Source = { kind: 'image' | 'video'; file: File } | { kind: 'url'; url: stri
 export function useBackgroundLoader(
   settings: AppearanceSettings,
   t: (key: AppearanceKey) => string,
-  { setImage, setVideo }: Pick<AppearanceCustomizerInjected, 'setImage' | 'setVideo'>,
+  { setImage, setVideo, backgroundMatches, discardMedia }: Pick<AppearanceCustomizerInjected,
+    'setImage' | 'setVideo' | 'backgroundMatches' | 'discardMedia'>,
   applyWallpaperPalette: (accent: string, dark: boolean) => void,
   videoPlaybackError: boolean,
 ) {
-  const active = useRef<AbortController | null>(null)
+  const active = useRef<{ controller: AbortController; image: string; video: string } | null>(null)
   const [busy, setBusy] = useState<Source['kind'] | null>(null)
   const [failure, setFailure] = useState<{ source: Source; text: string } | null>(null)
   const [progress, setProgress] = useState('')
   const [dragging, setDragging] = useState(false)
   const [urlDraft, setUrlDraft] = useState('')
+  const draftRevision = useRef(0)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const videoRef = useRef<HTMLInputElement | null>(null)
-  useEffect(() => () => { active.current?.abort() }, [])
+  useEffect(() => () => { active.current?.controller.abort() }, [])
 
-  const cancel = (): void => {
-    active.current?.abort()
+  const cancel = useCallback((): void => {
+    active.current?.controller.abort()
     active.current = null
     setBusy(null)
     setProgress('')
     setFailure(null)
-  }
+  }, [])
+
+  useEffect(() => {
+    if (!active.current || (settings.enabled && active.current.image === settings.backgroundImage
+      && active.current.video === settings.backgroundVideo)) return
+    cancel()
+  }, [settings.backgroundImage, settings.backgroundVideo, settings.enabled, cancel])
 
   const load = async (source: Source): Promise<void> => {
     cancel()
+    const revision = draftRevision.current
     const request = new AbortController()
-    active.current = request
+    const { backgroundImage: image, backgroundVideo: video } = settings
+    active.current = { controller: request, image, video }
     const { signal } = request
+    const stale = (): boolean => signal.aborted || !backgroundMatches(image, video)
     const options = {
       signal,
       progress: (bytes: number, total: number) => {
         if (!signal.aborted) setProgress(total > 0
-          ? `${Math.min(100, Math.floor(bytes * 100 / total))}%`
+          ? `${Math.min(99, Math.floor(bytes * 100 / total))}%`
           : `${(bytes / 1048576).toFixed(1)} MB`)
       },
     }
     setBusy(source.kind)
     try {
       if (source.kind !== 'url') {
-        const video = source.kind === 'video'
-        if (video ? !isVideoFile(source.file) : !source.file.type.startsWith('image/')) throw new UrlLoadFailure('type')
-        if (source.file.size > (video ? MAX_VIDEO_BYTES : MAX_INPUT_BYTES)) throw new UrlLoadFailure('size')
+        const isVideo = source.kind === 'video'
+        if (isVideo ? !isVideoFile(source.file) : !source.file.type.startsWith('image/')) throw new UrlLoadFailure('type')
+        if (source.file.size > (isVideo ? MAX_VIDEO_BYTES : MAX_INPUT_BYTES)) throw new UrlLoadFailure('size')
       }
       if (source.kind === 'url' ? classifyUrl(source.url) === 'video' : source.kind === 'video') {
         const file = source.kind === 'url' ? await loadVideoFromUrl(source.url, options) : source.file
-        if (signal.aborted) return
+        if (stale()) return
         const key = await saveVideo(file, file.name)
         // This key was never published. Only the runtime collects previously active media.
-        if (signal.aborted) { await deleteVideo(key); return }
-        setVideo(key)
+        if (stale()) {
+          discardMedia('video', key)
+          return
+        }
+        if (setVideo(key) === false) throw new UrlLoadFailure('storage')
       } else {
         const payload = source.kind === 'url' ? await loadImageFromUrl(source.url, options) : await prepareImage(source.file)
-        if (signal.aborted) return
+        if (stale()) return
         const key = await saveImage(payload.blob, source.kind === 'url' ? urlToName(source.url) : source.file.name)
-        if (signal.aborted) { await deleteImage(key); return }
-        setImage({ url: key, imageDark: payload.imageDark })
+        if (stale()) {
+          discardMedia('image', key)
+          return
+        }
+        if (setImage({ url: key, imageDark: payload.imageDark }) === false) throw new UrlLoadFailure('storage')
         if (payload.accent !== null) applyWallpaperPalette(payload.accent, payload.imageDark)
       }
-      if (source.kind === 'url') setUrlDraft(draft => draft.trim() === source.url ? '' : draft)
+      if (source.kind === 'url' && revision === draftRevision.current) setUrlDraft('')
     } catch (error) {
-      if (signal.aborted) return
+      if (signal.aborted || (source.kind === 'url' && revision !== draftRevision.current)) return
       const code = error instanceof UrlLoadFailure ? error.code : 'storage'
-      const text = source.kind === 'url'
+      const text = source.kind === 'url' || (error instanceof UrlLoadFailure && code === 'storage')
         ? urlErrorText(code, t)
         : localErrorText(source.kind === 'video' ? 'background.videoError' : 'background.readError',
           code === 'size' || code === 'type' ? code : 'read', t)
@@ -216,8 +233,12 @@ export function useBackgroundLoader(
           placeholder={t('background.urlPlaceholder')}
           value={urlDraft}
           spellCheck={false}
-          onChange={event => { setUrlDraft(event.target.value); if (failure?.source.kind === 'url') setFailure(null) }}
-          onKeyDown={event => { if (event.key === 'Enter') loadFromUrl() }}
+          onChange={event => {
+            draftRevision.current += 1
+            setUrlDraft(event.target.value)
+            if (failure?.source.kind === 'url') setFailure(null)
+          }}
+          onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) loadFromUrl() }}
         />
         <button
           type="button"
