@@ -2,6 +2,26 @@
 
 本插件的版本演进记录。格式基于 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/),版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [0.3.0] - 2027-01-01
+
+### Added
+
+- **精简外观设置，支持精确输入、撤销与背景下载控制（[#75](https://github.com/TQSY114514/dsh-ui-appearance/pull/75)）**：
+  - 精简外观面板结构，保留独立透明度滑块与本地命名预设（新增 `AppearanceControls.tsx`、`SavedPresets.tsx`、`useBackgroundLoader.tsx` 模块并刷新 `docs/controls-*.png` 截图）；
+  - 支持滑块数值精确输入、批量设置撤销与背景 URL 下载进度/取消控制。
+
+### Fixed
+
+- **稳定性与全透对比度细节修复（[#75](https://github.com/TQSY114514/dsh-ui-appearance/pull/75)）**：
+  - 修复跨标签同步、超限下载、媒体清理和撤销时的失效引用问题；
+  - 保留菜单与弹窗在 `0%` 透明度下的全透高亮背景。
+
+### Chores
+
+- **开发依赖与 Lint Schema 同步（[#72](https://github.com/TQSY114514/dsh-ui-appearance/pull/72), [#74](https://github.com/TQSY114514/dsh-ui-appearance/pull/74), [#76](https://github.com/TQSY114514/dsh-ui-appearance/pull/76)）**：
+  - 升级 `@biomejs/biome` 至 `2.6.12` 并同步 `biome.json` `$schema`；
+  - 升级 `tsdown` 至 `0.23.12`、`fake-indexeddb` 至 `6.2.9`、`jsdom` 至 `31.3.0`、`playwright-core` 至 `1.66.1`。
+
 ## [0.2.1] - 2026-12-19
 
 ### Added
