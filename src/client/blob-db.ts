@@ -26,12 +26,21 @@ export const IMAGE_STORE = 'images'
 export function openBlobDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, BLOB_DB_VERSION)
+    let blocked = false
+    request.onblocked = () => {
+      blocked = true
+      reject(new Error('indexeddb upgrade blocked by another tab'))
+    }
     request.onupgradeneeded = () => {
       const db = request.result
       if (!db.objectStoreNames.contains(VIDEO_STORE)) db.createObjectStore(VIDEO_STORE)
       if (!db.objectStoreNames.contains(IMAGE_STORE)) db.createObjectStore(IMAGE_STORE)
     }
-    request.onsuccess = () => { resolve(request.result) }
+    request.onsuccess = () => {
+      // A blocked request can still open after the older connection closes.
+      if (blocked) request.result.close()
+      else resolve(request.result)
+    }
     request.onerror = () => { reject(request.error ?? new Error('indexeddb open failed')) }
   })
 }
