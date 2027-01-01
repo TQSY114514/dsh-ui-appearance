@@ -298,6 +298,7 @@ export function apply(ctx: ClientContext): void {
 
   const commit = (previous?: UndoSnapshot | 'preserve'): boolean => {
     const serialized = JSON.stringify(current)
+    const retained = undoState?.settings
     if (previous !== 'preserve' && (!previous || JSON.stringify(previous.settings) !== serialized)) {
       clearUndo()
       if (previous) {
@@ -310,6 +311,22 @@ export function apply(ctx: ClientContext): void {
     const persisted = persistSettings(serialized)
     if (persisted) {
       flushPendingMediaDeletes()
+    } else if (retained && undoState?.settings !== retained) {
+      // A failed edit may invalidate the undo for an earlier saved reset.
+      // Release only that reset's media, checking both saved and live references.
+      const raw = readRawStorage()
+      if (raw !== undefined) {
+        const saved = parseStoredSettings(raw)
+        const { backgroundImage, backgroundVideo } = retained
+        if (backgroundImage !== saved.backgroundImage && backgroundImage !== current.backgroundImage
+          && backgroundImage !== undoState?.settings.backgroundImage && pendingDeleteImages.delete(backgroundImage)) {
+          discardMedia('image', backgroundImage)
+        }
+        if (backgroundVideo !== saved.backgroundVideo && backgroundVideo !== current.backgroundVideo
+          && backgroundVideo !== undoState?.settings.backgroundVideo && pendingDeleteVideos.delete(backgroundVideo)) {
+          discardMedia('video', backgroundVideo)
+        }
+      }
     }
     publish()
     return persisted
@@ -692,7 +709,11 @@ export function apply(ctx: ClientContext): void {
     const restored = undoState.settings
     // Keep the reset and its undo window if the restored references cannot
     // be saved. Other tabs must not collect a background restored only in memory.
-    if (!persistSettings(JSON.stringify(restored))) {
+    const serialized = JSON.stringify(restored)
+    const raw = readRawStorage()
+    const alreadySaved = raw !== undefined
+      && (raw === serialized || JSON.stringify(parseStoredSettings(raw)) === serialized)
+    if (!alreadySaved && !persistSettings(serialized)) {
       publish()
       return
     }

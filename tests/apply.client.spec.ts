@@ -282,6 +282,30 @@ describe('apply write path (localStorage)', () => {
     expect(del).not.toHaveBeenCalled()
   })
 
+  it('undoes an unsaved snapshot while writes still fail if the restored settings are saved', () => {
+    const { store, face } = mount()
+    face.set('glassBlur', 4)
+    const quota = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota') })
+    face.applyPatch!({ glassBlur: 12 })
+    expect(store.getSnapshot().settings.glassBlur).toBe(12)
+    face.undo()
+    expect(store.getSnapshot().settings.glassBlur).toBe(4)
+    expect(store.getSnapshot().undoAt).toBeNull()
+    expect(quota).toHaveBeenCalledOnce()
+  })
+
+  it('collects media from a saved reset if a failed edit ends its undo window', () => {
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+    const { store, face } = mount()
+    face.setVideo('retired')
+    face.resetAll()
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('quota') })
+    face.set('glassBlur', 8)
+    expect(store.getSnapshot().undoAt).toBeNull()
+    expect(storedSettings()?.backgroundVideo).toBe('')
+    expect(del).toHaveBeenCalledExactlyOnceWith('retired')
+  })
+
   it('keeps the undo location tied to the last effective change', () => {
     const { store, face } = mount()
     face.applyModePreset!('light', 'default')
