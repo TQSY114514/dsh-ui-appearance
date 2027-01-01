@@ -286,6 +286,16 @@ export function apply(ctx: ClientContext): void {
     bound?.sync(current, revision, null)
   }
 
+  const persistSettings = (serialized: string): boolean => {
+    try {
+      localStorage.setItem(STORAGE_KEY, serialized)
+      lastPersistedRaw = serialized
+      return true
+    } catch {
+      return false
+    }
+  }
+
   const commit = (previous?: UndoSnapshot | 'preserve'): boolean => {
     const serialized = JSON.stringify(current)
     if (previous !== 'preserve' && (!previous || JSON.stringify(previous.settings) !== serialized)) {
@@ -296,15 +306,8 @@ export function apply(ctx: ClientContext): void {
         undoTimer = setTimeout(expireUndo, UNDO_MS)
       }
     }
-    let persisted = false
-    try {
-      localStorage.setItem(STORAGE_KEY, serialized)
-      lastPersistedRaw = serialized
-      persisted = true
-    } catch (_storageQuota) {
-      // Quota exceeded (e.g. an oversized image): keep the in-memory state so
-      // this session still works; the change just does not survive a reload.
-    }
+    // Ordinary edits stay usable in memory even if the saved settings cannot be written.
+    const persisted = persistSettings(serialized)
     if (persisted) {
       flushPendingMediaDeletes()
     }
@@ -687,15 +690,16 @@ export function apply(ctx: ClientContext): void {
       return
     }
     const restored = undoState.settings
-    // A persisted reset can leave its former media unreferenced on disk if
-    // undo only succeeds in memory. Replay can collect it after reload.
-    const settingsWerePersisted = mediaPersisted(readRawStorage())
-    current = restored
-    if (!commit() && settingsWerePersisted) {
-      if (pendingDeleteImages.has(restored.backgroundImage)) deletingImages.add(restored.backgroundImage)
-      if (pendingDeleteVideos.has(restored.backgroundVideo)) deletingVideos.add(restored.backgroundVideo)
-      checkpoint()
+    // Keep the reset and its undo window if the restored references cannot
+    // be saved. Other tabs must not collect a background restored only in memory.
+    if (!persistSettings(JSON.stringify(restored))) {
+      publish()
+      return
     }
+    current = restored
+    clearUndo()
+    flushPendingMediaDeletes()
+    publish()
     flushApply()
   }
 
