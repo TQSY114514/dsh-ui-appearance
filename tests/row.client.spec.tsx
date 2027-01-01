@@ -181,6 +181,7 @@ function mount(options?: { withApplyPatch?: boolean; withApplyModeColors?: boole
       })
     : undefined
   const undo = vi.fn()
+  const cancelPendingUndo = vi.fn()
   const resetAll = vi.fn()
   const resetMode = vi.fn((mode) => {
     const cleared = { accent: '', background: '', panel: '', input: '', text: '', border: '', preset: 'default' }
@@ -207,10 +208,11 @@ function mount(options?: { withApplyPatch?: boolean; withApplyModeColors?: boole
     applyColors,
     resetAll,
     undo,
+    cancelPendingUndo,
     resetMode,
   }
   render(<AppearanceCustomizerRow {...props} />)
-  return { store, set, applyPatch, applyModeColors, setModeRole, setImage, setVideo, applyPreset, applyColors, resetAll, resetMode, undo, discardMedia }
+  return { store, set, applyPatch, applyModeColors, setModeRole, setImage, setVideo, applyPreset, applyColors, resetAll, resetMode, undo, discardMedia, cancelPendingUndo }
 }
 
 describe('AppearanceCustomizerRow', () => {

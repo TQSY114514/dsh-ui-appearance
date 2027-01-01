@@ -44,7 +44,7 @@ interface VideoRecord {
  * @param name - original file name.
  * @returns the record key to persist in the settings section.
  */
-export async function saveVideo(blob: Blob, name: string): Promise<string> {
+export async function saveVideo(blob: Blob, name: string, signal?: AbortSignal): Promise<string> {
   if (blob.size > MAX_VIDEO_BYTES) {
     throw new Error(`video exceeds the ${MAX_VIDEO_BYTES / 1024 / 1024}MB limit`)
   }
@@ -52,7 +52,7 @@ export async function saveVideo(blob: Blob, name: string): Promise<string> {
   // large video is never fully read into memory on the save path.
   const record: VideoRecord = { data: blob, name }
   const key = newBlobKey()
-  await runBlobTx(VIDEO_STORE, 'readwrite', store => store.put(record, key))
+  await runBlobTx(VIDEO_STORE, 'readwrite', store => store.put(record, key), { signal })
   return key
 }
 

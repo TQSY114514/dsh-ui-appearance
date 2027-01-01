@@ -20,10 +20,10 @@ interface ImageRecord {
  * @param name - original file name.
  * @returns the record key to persist in the settings section.
  */
-export async function saveImage(blob: Blob, name: string): Promise<string> {
+export async function saveImage(blob: Blob, name: string, signal?: AbortSignal): Promise<string> {
   const record: ImageRecord = { data: blob, name }
   const key = newBlobKey()
-  await runBlobTx(IMAGE_STORE, 'readwrite', store => store.put(record, key))
+  await runBlobTx(IMAGE_STORE, 'readwrite', store => store.put(record, key), { signal })
   return key
 }
 

@@ -63,6 +63,7 @@ export interface AppearanceCustomizerInjected {
   /** Restore every setting to its stock value. */
   resetAll: () => void
   undo: () => void | Promise<void>
+  cancelPendingUndo: () => void
 }
 
 /** Full component props: runtime share + store share + locale seat + injected face. */
@@ -158,7 +159,7 @@ function detectSystemReduced(): boolean {
 export function AppearanceCustomizerRow({
   t, useStore, set, applyPatch, setModeRole, setImage, setVideo, backgroundMatches, discardMedia,
   applyModePreset, applyModeColors, resetMode,
-  applyPreset, applyColors, resetAll, undo,
+  applyPreset, applyColors, resetAll, undo, cancelPendingUndo,
 }: AppearanceCustomizerComponentProps) {
   const settings = useStore(s => s.settings)
   const undoAt = useStore(s => s.undoAt)
@@ -245,7 +246,7 @@ export function AppearanceCustomizerRow({
   }
 
   const { controls, cancel, dragging, setDragging, onDrop } = useBackgroundLoader(
-    settings, t, { setImage, setVideo, backgroundMatches, discardMedia }, applyWallpaperPalette, videoPlaybackError,
+    settings, t, { setImage, setVideo, backgroundMatches, discardMedia, cancelPendingUndo }, applyWallpaperPalette, videoPlaybackError,
   )
 
   const changeRole = (role: AppearanceRole, hex: string): void => {

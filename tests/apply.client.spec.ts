@@ -196,6 +196,24 @@ describe('apply write path (localStorage)', () => {
     }
   })
 
+  it('cancels an in-flight undo when a newer background selection starts', async () => {
+    let finish: (() => void) | undefined
+    vi.spyOn(blobDb, 'inspectBackground').mockImplementation((_image, _video, restore) =>
+      new Promise(resolve => { finish = () => { restore(true, true); resolve() } }),
+    )
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+    const { face, store } = mount()
+    face.setVideo('older-video')
+    face.resetAll()
+    const undo = face.undo()
+    face.cancelPendingUndo()
+    finish?.()
+    await undo
+    expect(storedSettings()?.backgroundVideo).toBe('')
+    expect(store.getSnapshot().undoAt).toBeNull()
+    expect(del).toHaveBeenCalledExactlyOnceWith('older-video', expect.any(Function))
+  })
+
   it('undoes a snapshot without looking up existing media whose keys did not change', () => {
     const inspect = vi.spyOn(blobDb, 'inspectBackground')
     const { face } = mount()
@@ -360,6 +378,23 @@ describe('apply write path (localStorage)', () => {
     expect(face.backgroundMatches(legacy, '')).toBe(true)
     face.setImage({ url: 'replacement', imageDark: true })
     expect(face.backgroundMatches(legacy, '')).toBe(false)
+  })
+
+  it('does not persist a legacy wallpaper migration that resolves after plugin unload', async () => {
+    const legacy = 'data:image/png;base64,AAAA'
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: legacy }))
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('image'))
+    const save = vi.spyOn(imageStore, 'saveImage')
+    let finish: ((key: string) => void) | undefined
+    save.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const remove = vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
+    mount()
+    await vi.waitFor(() => expect(save).toHaveBeenCalled())
+    while (effectDisposers.length > 0) effectDisposers.pop()?.()
+    expect(save.mock.calls[0]?.[2]?.aborted).toBe(true)
+    finish?.('late-migration')
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledWith('late-migration'))
+    expect(storedSettings()?.backgroundImage).toBe(legacy)
   })
 
   it('preserves the reset and allows retry after an undo write fails', async () => {

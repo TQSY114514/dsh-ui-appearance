@@ -104,16 +104,16 @@ function parseStoredSettings(raw: string | null | undefined, fallback?: Appearan
  * @param read - sync and read the live backgroundImage token (detects races).
  * @param commitSwap - persist the swapped-in record key.
  */
-function migrateLegacyImage(read: () => string, commitSwap: (key: string) => void): void {
+function migrateLegacyImage(read: () => string, commitSwap: (key: string) => void, signal: AbortSignal): void {
   const legacy = read()
   if (!legacy.startsWith('data:')) return
   void (async (): Promise<void> => {
     try {
-      const blob = await (await fetch(legacy)).blob()
-      const key = await saveImage(blob, 'background')
+      const blob = await (await fetch(legacy, { signal })).blob()
+      const key = await saveImage(blob, 'background', signal)
       // The user picked another background (or another tab updated storage)
       // while migrating: drop our record, their choice is already persisted.
-      if (read() !== legacy) {
+      if (signal.aborted || read() !== legacy) {
         await deleteImage(key)
         return
       }
@@ -368,6 +368,7 @@ export function apply(ctx: ClientContext): void {
     applier.apply(current)
     // One-shot migration of a legacy inline wallpaper into IndexedDB; the
     // applier shows the inline value until the swap lands.
+    const migration = new AbortController()
     migrateLegacyImage(
       () => {
         syncLatestStoredBase()
@@ -384,8 +385,10 @@ export function apply(ctx: ClientContext): void {
         commit('preserve')
         flushApply()
       },
+      migration.signal,
     )
     return () => {
+      migration.abort()
       expireUndo()
       if (applyRaf !== undefined) {
         cancelAnimationFrame(applyRaf)
@@ -791,6 +794,7 @@ export function apply(ctx: ClientContext): void {
       set, applyPatch, setModeRole, setImage, setVideo, backgroundMatches, discardMedia,
       applyModePreset, applyModeColors, resetMode,
       applyPreset, applyColors, resetAll, undo,
+      cancelPendingUndo: () => { if (undoInFlight) expireUndo() },
     }
   }
 

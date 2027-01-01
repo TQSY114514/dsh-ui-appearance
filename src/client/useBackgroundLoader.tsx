@@ -69,8 +69,8 @@ interface LoadFailure {
 export function useBackgroundLoader(
   settings: AppearanceSettings,
   t: (key: AppearanceKey) => string,
-  { setImage, setVideo, backgroundMatches, discardMedia }: Pick<AppearanceCustomizerInjected,
-    'setImage' | 'setVideo' | 'backgroundMatches' | 'discardMedia'>,
+  { setImage, setVideo, backgroundMatches, discardMedia, cancelPendingUndo }: Pick<AppearanceCustomizerInjected,
+    'setImage' | 'setVideo' | 'backgroundMatches' | 'discardMedia' | 'cancelPendingUndo'>,
   applyWallpaperPalette: (accent: string, dark: boolean) => void,
   videoPlaybackError: boolean,
 ) {
@@ -128,10 +128,11 @@ export function useBackgroundLoader(
         if (isVideo ? !isVideoFile(source.file) : !source.file.type.startsWith('image/')) throw new UrlLoadFailure('type')
         if (source.file.size > (isVideo ? MAX_VIDEO_BYTES : MAX_INPUT_BYTES)) throw new UrlLoadFailure('size')
       }
+      cancelPendingUndo()
       if (source.kind === 'url' ? classifyUrl(source.url) === 'video' : source.kind === 'video') {
         const file = source.kind === 'url' ? await loadVideoFromUrl(source.url, options) : source.file
         if (stale()) return
-        const key = await saveVideo(file, file.name)
+        const key = await saveVideo(file, file.name, signal)
         // This key was never published. Only the runtime collects previously active media.
         if (stale()) {
           discardMedia('video', key)
@@ -144,7 +145,7 @@ export function useBackgroundLoader(
       } else {
         const payload = source.kind === 'url' ? await loadImageFromUrl(source.url, options) : await prepareImage(source.file)
         if (stale()) return
-        const key = await saveImage(payload.blob, source.kind === 'url' ? urlToName(source.url) : source.file.name)
+        const key = await saveImage(payload.blob, source.kind === 'url' ? urlToName(source.url) : source.file.name, signal)
         if (stale()) {
           discardMedia('image', key)
           return
