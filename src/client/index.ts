@@ -524,7 +524,11 @@ export function apply(ctx: ClientContext): void {
     const previous = current
     current = next
     const sameMedia = prevImage === next.backgroundImage && prevVideo === next.backgroundVideo
-    commit(recordUndo && sameMedia ? { settings: previous, location: 'snapshot' } : undefined)
+    if (recordUndo && sameMedia) {
+      commit({ settings: previous, location: 'snapshot' })
+    } else {
+      commit(JSON.stringify(previous) === JSON.stringify(next) ? 'preserve' : undefined)
+    }
     flushApply()
   }
   const setModeRole = (mode: ThemeMode, role: AppearanceRole, value: string): void => {
@@ -682,9 +686,16 @@ export function apply(ctx: ClientContext): void {
       publish()
       return
     }
-    current = undoState.settings
-    retainActiveMedia()
-    commit()
+    const restored = undoState.settings
+    // A persisted reset can leave its former media unreferenced on disk if
+    // undo only succeeds in memory. Replay can collect it after reload.
+    const settingsWerePersisted = mediaPersisted(readRawStorage())
+    current = restored
+    if (!commit() && settingsWerePersisted) {
+      if (pendingDeleteImages.has(restored.backgroundImage)) deletingImages.add(restored.backgroundImage)
+      if (pendingDeleteVideos.has(restored.backgroundVideo)) deletingVideos.add(restored.backgroundVideo)
+      checkpoint()
+    }
     flushApply()
   }
 

@@ -263,6 +263,21 @@ describe('apply write path (localStorage)', () => {
     expect(face.backgroundMatches(legacy, '')).toBe(false)
   })
 
+  it('keeps restored media in memory and recovers cleanup after a failed undo write', () => {
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+    const { store, face } = mount()
+    face.setVideo('restored-clip')
+    face.resetAll()
+    const quota = vi.spyOn(Storage.prototype, 'setItem')
+    quota.mockImplementationOnce(() => { throw new Error('quota') })
+    face.undo()
+    expect(store.getSnapshot().settings.backgroundVideo).toBe('restored-clip')
+    expect(storedSettings()?.backgroundVideo).toBe('')
+    expect(del).not.toHaveBeenCalled()
+    mount()
+    expect(del).toHaveBeenCalledExactlyOnceWith('restored-clip')
+  })
+
   it('keeps the undo location tied to the last effective change', () => {
     const { store, face } = mount()
     face.applyModePreset!('light', 'default')
@@ -279,6 +294,8 @@ describe('apply write path (localStorage)', () => {
     face.applyPatch!({ backgroundPositionX: 10 }, false)
     expect(store.getSnapshot().undoAt).toBeNull()
     face.applyPatch!({ backgroundPositionX: 20 })
+    expect(store.getSnapshot().undoAt).toBe('snapshot')
+    face.applyPatch!({ backgroundPositionX: 20 }, false)
     expect(store.getSnapshot().undoAt).toBe('snapshot')
     face.undo()
     expect(storedSettings()?.backgroundPositionX).toBe(10)
