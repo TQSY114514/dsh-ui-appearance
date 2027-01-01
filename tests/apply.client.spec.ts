@@ -274,6 +274,36 @@ describe('apply write path (localStorage)', () => {
     expect(storedSettings()?.surfaceAlpha).toBe(1)
   })
 
+  it('treats a focal grid edit as an ordinary edit and can undo a position-only import', () => {
+    const { store, face } = mount()
+    face.applyPatch!({ backgroundPositionX: 10 }, false)
+    expect(store.getSnapshot().undoAt).toBeNull()
+    face.applyPatch!({ backgroundPositionX: 20 })
+    expect(store.getSnapshot().undoAt).toBe('snapshot')
+    face.undo()
+    expect(storedSettings()?.backgroundPositionX).toBe(10)
+  })
+
+  it('applies a remote appearance picked up during cleanup replay before the row mounts', () => {
+    const { ctx, overrideTokens } = fakeCtx()
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, surfaceAlpha: 0.3 }))
+    sessionStorage.setItem('dsh-ui-appearance.reload-cleanup', JSON.stringify({ images: [] }))
+    const getItem = Storage.prototype.getItem
+    let settingsReads = 0
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key) {
+      if (key === STORAGE_KEY && ++settingsReads <= 2) return JSON.stringify(DEFAULT_SETTINGS)
+      return getItem.call(this, key)
+    })
+    const frame = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(42)
+    apply(ctx)
+    const callback = frame.mock.calls[0]?.[0]
+    expect(callback).toBeDefined()
+    overrideTokens.mockClear()
+    callback?.(0)
+    expect(overrideTokens).toHaveBeenCalled()
+    expect(document.documentElement.hasAttribute('data-dsw-translucent-surface')).toBe(true)
+  })
+
   it.each([null, '{"accent":"#123456"}', '{"backgroundImage":"live"}'])(
     'replays cleanup against missing or legacy settings %s without deleting live keys', raw => {
       if (raw !== null) localStorage.setItem(STORAGE_KEY, raw)

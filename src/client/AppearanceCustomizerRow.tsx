@@ -39,7 +39,7 @@ export interface AppearanceCustomizerInjected {
   /** Update one settings field (optimistic + debounced persistence). */
   set: (field: keyof AppearanceSettings, value: string | number | boolean) => void
   /** Merge a partial settings patch atomically and flush immediately. */
-  applyPatch?: (partial: AppearanceSettingsPatch) => void
+  applyPatch?: (partial: AppearanceSettingsPatch, recordUndo?: boolean) => void
   /** Update one role color in a specific mode (light or dark). */
   setModeRole?: (mode: ThemeMode, role: AppearanceRole, value: string) => void
   /** Set or clear the background image (null removes it). */
@@ -374,7 +374,7 @@ export function AppearanceCustomizerRow({
   const savedPresets = useSavedPresets({ settings, t, applySnapshotPayload })
   const setFocalPosition = (x: number, y: number): void => {
     if (applyPatch) {
-      applyPatch({ backgroundPositionX: x, backgroundPositionY: y })
+      applyPatch({ backgroundPositionX: x, backgroundPositionY: y }, false)
       return
     }
     set('backgroundPositionX', x)

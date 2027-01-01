@@ -643,7 +643,7 @@ describe('AppearanceCustomizerRow', () => {
 
     const topLeftCell = screen.getByRole('radio', { name: 'Top left' })
     fireEvent.click(topLeftCell)
-    expect(b.applyPatch).toHaveBeenCalledWith({ backgroundPositionX: 0, backgroundPositionY: 0 })
+    expect(b.applyPatch).toHaveBeenCalledWith({ backgroundPositionX: 0, backgroundPositionY: 0 }, false)
     expect(topLeftCell.getAttribute('aria-checked')).toBe('true')
 
     cleanup()

@@ -397,7 +397,10 @@ export function apply(ctx: ClientContext): void {
         // The journal contains only previously committed deletions. Missing
         // or legacy settings are valid. Never guess if storage is inaccessible.
         const stored = readRawStorage()
-        if (stored !== undefined && stored !== lastPersistedRaw) adoptStored(stored)
+        if (stored !== undefined && stored !== lastPersistedRaw) {
+          adoptStored(stored)
+          publish()
+        }
         retainActiveMedia()
         for (const key of pendingDeleteImages) deletingImages.add(key)
         for (const key of pendingDeleteVideos) deletingVideos.add(key)
@@ -448,7 +451,7 @@ export function apply(ctx: ClientContext): void {
       flushApply()
     }
   }
-  const applyPatch = (partial: AppearanceSettingsPatch): void => {
+  const applyPatch = (partial: AppearanceSettingsPatch, recordUndo = true): void => {
     if (partial === null || typeof partial !== 'object') return
     syncLatestStoredBase()
     const prevImage = current.backgroundImage
@@ -521,7 +524,7 @@ export function apply(ctx: ClientContext): void {
     const previous = current
     current = next
     const sameMedia = prevImage === next.backgroundImage && prevVideo === next.backgroundVideo
-    commit(sameMedia ? { settings: previous, location: 'snapshot' } : undefined)
+    commit(recordUndo && sameMedia ? { settings: previous, location: 'snapshot' } : undefined)
     flushApply()
   }
   const setModeRole = (mode: ThemeMode, role: AppearanceRole, value: string): void => {
