@@ -47,19 +47,54 @@ export function runBlobTx<T>(
   storeName: string,
   mode: IDBTransactionMode,
   action: (store: IDBObjectStore) => IDBRequest<T>,
+  onSuccess?: (result: T, store: IDBObjectStore) => void,
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     openBlobDb().then((db) => {
       const transaction = db.transaction(storeName, mode)
-      const request = action(transaction.objectStore(storeName))
+      const store = transaction.objectStore(storeName)
+      const request = action(store)
       let result: T
-      request.onsuccess = () => { result = request.result }
+      request.onsuccess = () => {
+        result = request.result
+        onSuccess?.(result, store)
+      }
       request.onerror = () => { reject(request.error ?? new Error('indexeddb request failed')) }
       // Resolve only on commit: a writer resolving on the request's own
       // success can be read back too early by a fresh connection.
       transaction.oncomplete = () => { db.close(); resolve(result) }
-      transaction.onerror = () => { reject(transaction.error ?? new Error('indexeddb transaction failed')) }
+      transaction.onabort = () => { db.close(); reject(transaction.error ?? new Error('indexeddb transaction aborted')) }
     }, reject)
+  })
+}
+
+/** Check current references while holding the store's write transaction. */
+export function deleteBlob(storeName: string, key: string, canDelete?: () => boolean): Promise<unknown> {
+  if (!canDelete) return runBlobTx(storeName, 'readwrite', store => store.delete(key))
+  return runBlobTx(storeName, 'readwrite', store => store.getKey(key), (found, store) => {
+    if (found !== undefined && canDelete()) store.delete(key)
+  })
+}
+
+/** Read media keys together so a queued deletion cannot overtake restoration. */
+export async function inspectBackground(
+  image: string,
+  video: string,
+  restore: (imageExists: boolean, videoExists: boolean) => void,
+): Promise<void> {
+  const db = await openBlobDb()
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([IMAGE_STORE, VIDEO_STORE], 'readonly')
+    transaction.oncomplete = () => { db.close(); resolve() }
+    transaction.onabort = () => { db.close(); reject(transaction.error ?? new Error('indexeddb transaction aborted')) }
+    const imageRequest = image === '' || image.startsWith('data:') ? undefined : transaction.objectStore(IMAGE_STORE).getKey(image)
+    const videoRequest = video === '' ? undefined : transaction.objectStore(VIDEO_STORE).getKey(video)
+    const lastRequest = videoRequest ?? imageRequest
+    const finish = (): void => {
+      restore(!imageRequest || imageRequest.result !== undefined, !videoRequest || videoRequest.result !== undefined)
+    }
+    if (lastRequest) lastRequest.onsuccess = finish
+    else finish()
   })
 }
 

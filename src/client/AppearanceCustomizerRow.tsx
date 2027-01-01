@@ -62,7 +62,7 @@ export interface AppearanceCustomizerInjected {
   applyColors: (colors: Partial<Record<AppearanceRole, string>>) => void
   /** Restore every setting to its stock value. */
   resetAll: () => void
-  undo: () => void
+  undo: () => void | Promise<void>
 }
 
 /** Full component props: runtime share + store share + locale seat + injected face. */
@@ -382,7 +382,7 @@ export function AppearanceCustomizerRow({
   }
 
   const undoButton = (
-    <button type="button" className={css.undo} onClick={() => { cancel(); undo() }}>
+    <button type="button" className={css.undo} onClick={() => { cancel(); void undo() }}>
       {t('actions.undo')}
     </button>
   )

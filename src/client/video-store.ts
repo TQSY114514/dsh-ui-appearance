@@ -4,7 +4,7 @@
  * blob lives here and is streamed into the background layer on demand.
  * Database open/upgrade lives in blob-db.ts (shared with image-store).
  */
-import { newBlobKey, runBlobTx, VIDEO_STORE } from './blob-db.ts'
+import { deleteBlob, newBlobKey, runBlobTx, VIDEO_STORE } from './blob-db.ts'
 
 /** Video upload cap (bytes); larger files are refused up front. Matches the
  * image limit — videos are stored as Blob references in IndexedDB, so the
@@ -75,6 +75,6 @@ export async function getVideo(key: string): Promise<Blob | undefined> {
  * @param key - record key to remove.
  * @returns settlement of the delete transaction.
  */
-export function deleteVideo(key: string): Promise<unknown> {
-  return runBlobTx(VIDEO_STORE, 'readwrite', store => store.delete(key))
+export function deleteVideo(key: string, canDelete?: () => boolean): Promise<unknown> {
+  return deleteBlob(VIDEO_STORE, key, canDelete)
 }

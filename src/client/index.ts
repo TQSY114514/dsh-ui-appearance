@@ -32,6 +32,7 @@ import { APPEARANCE_PRESETS, LIGHT_PRESETS, DARK_PRESETS } from './tokens.ts'
 import { AppearanceApplier } from './applier.ts'
 import { deleteImage, saveImage } from './image-store.ts'
 import { deleteVideo } from './video-store.ts'
+import { inspectBackground } from './blob-db.ts'
 
 export type { AppearanceCustomizerComponentProps, AppearanceCustomizerInjected } from './AppearanceCustomizerRow.tsx'
 export type { AppearanceRowState } from './settings-store.ts'
@@ -223,7 +224,19 @@ export function apply(ctx: ClientContext): void {
     const remove = image ? deleteImage : deleteVideo
     deleting.add(key)
     checkpoint()
-    void remove(key).then(() => {
+    let storageUnavailable = false
+    void remove(key, () => {
+      const raw = readRawStorage()
+      storageUnavailable = raw === undefined
+      if (storageUnavailable) return false
+      const saved = parseStoredSettings(raw)
+      return key !== (image ? saved.backgroundImage : saved.backgroundVideo)
+        && key !== (image ? current.backgroundImage : current.backgroundVideo)
+    }).then(() => {
+      if (storageUnavailable) {
+        pending.add(key)
+        return
+      }
       deleting.delete(key)
       checkpoint()
     }, () => { pending.add(key) })
@@ -699,29 +712,49 @@ export function apply(ctx: ClientContext): void {
     flushApply()
   }
 
-  const undo = (): void => {
+  const undo = (): void | Promise<void> => {
     syncLatestStoredBase()
     if (undoState && Date.now() >= undoDeadline) expireUndo()
     if (!undoState) {
       publish()
       return
     }
-    const restored = undoState.settings
-    // Keep the reset and its undo window if the restored references cannot
-    // be saved. Other tabs must not collect a background restored only in memory.
-    const serialized = JSON.stringify(restored)
-    const raw = readRawStorage()
-    const alreadySaved = raw !== undefined
-      && (raw === serialized || JSON.stringify(parseStoredSettings(raw)) === serialized)
-    if (!alreadySaved && !persistSettings(serialized)) {
+    const snapshot = undoState
+    const { backgroundImage, backgroundVideo } = snapshot.settings
+    const restore = (imageExists: boolean, videoExists: boolean): void => {
+      syncLatestStoredBase()
+      if (undoState && Date.now() >= undoDeadline) expireUndo()
+      if (undoState !== snapshot) {
+        publish()
+        return
+      }
+      const restored = {
+        ...snapshot.settings,
+        backgroundImage: imageExists ? backgroundImage : '',
+        imageDark: imageExists && snapshot.settings.imageDark,
+        backgroundVideo: videoExists ? backgroundVideo : '',
+      }
+      // Keep undo available if its restored references cannot be saved.
+      const serialized = JSON.stringify(restored)
+      const raw = readRawStorage()
+      const alreadySaved = raw !== undefined
+        && (raw === serialized || JSON.stringify(parseStoredSettings(raw)) === serialized)
+      if (!alreadySaved && !persistSettings(serialized)) {
+        publish()
+        return
+      }
+      current = restored
+      clearUndo()
+      flushPendingMediaDeletes()
       publish()
-      return
+      flushApply()
     }
-    current = restored
-    clearUndo()
-    flushPendingMediaDeletes()
-    publish()
-    flushApply()
+    if ((backgroundImage !== '' && !backgroundImage.startsWith('data:')) || backgroundVideo !== '') {
+      return inspectBackground(backgroundImage, backgroundVideo, restore).catch(() => {
+        // IndexedDB may be unavailable. Keep the snapshot for retry.
+      })
+    }
+    restore(true, true)
   }
 
   const injected = (actions: BoundActions<typeof store>): AppearanceCustomizerInjected => {
