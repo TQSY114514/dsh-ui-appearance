@@ -9,7 +9,7 @@ import {
   AppearanceCustomizerRow, AppearanceSettingsSection,
   type AppearanceCustomizerComponentProps,
 } from '../src/client/AppearanceCustomizerRow.tsx'
-import { buildSnapshotObject, MATERIAL_PRESETS } from '../src/client/color-scheme.ts'
+import { buildSnapshotObject } from '../src/client/color-scheme.ts'
 import { loadSavedPresets, MAX_PRESET_NAME_LENGTH, SAVED_PRESETS_KEY } from '../src/client/saved-presets.ts'
 import { createAppearanceRowStore } from '../src/client/settings-store.ts'
 import { prepareImage } from '../src/client/image.ts'
@@ -83,6 +83,9 @@ const COPY: Record<string, string> = {
   'background.url': 'Load background from URL',
   'background.urlPlaceholder': 'Paste an image or video URL',
   'background.urlLoad': 'Load',
+  'background.urlError.storage': 'Cannot save background',
+  'background.cancel': 'Cancel download',
+  'background.retry': 'Retry download',
   'background.urlLoading': 'Loading…',
   'background.urlError.network': 'Could not load that URL — check the network or the address',
   'background.opacity': 'Image opacity',
@@ -104,11 +107,6 @@ const COPY: Record<string, string> = {
   'background.pos.50-100': 'Bottom center',
   'background.pos.100-100': 'Bottom right',
   'surface.title': 'Interface',
-  'surface.material': 'Material preset',
-  'material.solid': 'Solid',
-  'material.frosted': 'Frosted',
-  'material.translucent': 'Translucent',
-  'material.clear': 'Clear',
   'lowPower.title': 'Low-power mode',
   'lowPower.auto': 'Auto',
   'lowPower.on': 'On',
@@ -171,8 +169,9 @@ function mount(options?: { withApplyPatch?: boolean; withApplyModeColors?: boole
   const setModeRole = vi.fn((mode: ThemeMode, role: AppearanceRole, hex: string) => {
     store.actions.patch({ [mode]: { ...store.getSnapshot().settings[mode], [role]: hex, preset: 'custom' } })
   })
-  const setImage = vi.fn()
-  const setVideo = vi.fn()
+  const setImage = vi.fn(() => true)
+  const setVideo = vi.fn(() => true)
+  const discardMedia = vi.fn()
   const applyPreset = vi.fn()
   const applyColors = vi.fn()
   const applyModeColors = options?.withApplyModeColors
@@ -181,6 +180,8 @@ function mount(options?: { withApplyPatch?: boolean; withApplyModeColors?: boole
         store.actions.patch({ [mode]: { ...current[mode], ...colors, preset: 'custom' }, preset: 'custom' })
       })
     : undefined
+  const undo = vi.fn()
+  const cancelPendingUndo = vi.fn()
   const resetAll = vi.fn()
   const resetMode = vi.fn((mode) => {
     const cleared = { accent: '', background: '', panel: '', input: '', text: '', border: '', preset: 'default' }
@@ -198,13 +199,20 @@ function mount(options?: { withApplyPatch?: boolean; withApplyModeColors?: boole
     setModeRole,
     setImage,
     setVideo,
+    backgroundMatches: (image, video) => {
+      const { settings } = store.getSnapshot()
+      return settings.backgroundImage === image && settings.backgroundVideo === video
+    },
+    discardMedia,
     applyPreset,
     applyColors,
     resetAll,
+    undo,
+    cancelPendingUndo,
     resetMode,
   }
   render(<AppearanceCustomizerRow {...props} />)
-  return { store, set, applyPatch, applyModeColors, setModeRole, setImage, setVideo, applyPreset, applyColors, resetAll, resetMode }
+  return { store, set, applyPatch, applyModeColors, setModeRole, setImage, setVideo, applyPreset, applyColors, resetAll, resetMode, undo, discardMedia, cancelPendingUndo }
 }
 
 describe('AppearanceCustomizerRow', () => {
@@ -338,6 +346,129 @@ describe('AppearanceCustomizerRow', () => {
     fireEvent.change(hex, { target: { value: 'not-a-color' } })
     fireEvent.keyDown(hex, { key: 'Enter' })
     expect(hex.value).toBe('#4176e6')
+  })
+
+  it('edits percentages inline, clamps input and restores the slider default', () => {
+    const { set } = mount()
+    fireEvent.click(screen.getByRole('button', { name: 'Panel opacity 100%' }))
+    const input = screen.getByLabelText('Panel opacity (%)')
+    fireEvent.change(input, { target: { value: '37' } })
+    expect(set).toHaveBeenLastCalledWith('surfaceAlpha', 0.37)
+    fireEvent.change(input, { target: { value: '-10' } })
+    expect(set).toHaveBeenLastCalledWith('surfaceAlpha', 0)
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Panel opacity 100%' }))
+    fireEvent.doubleClick(screen.getByRole('slider', { name: 'Panel opacity' }))
+    expect(set).toHaveBeenLastCalledWith('surfaceAlpha', 1)
+  })
+
+  it('ignores duplicate Enter, aborts on cancel and preserves a newer URL draft', async () => {
+    const { setVideo } = mount()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {}))
+    const input = screen.getByLabelText('Load background from URL') as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'https://example.com/a.mp4' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByText('Cancel download'))
+    expect(fetchSpy.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+    fetchSpy.mockResolvedValueOnce({
+      ok: true, blob: async () => new Blob(['b'], { type: 'video/mp4' }),
+    } as Response)
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' })
+      fireEvent.change(input, { target: { value: 'https://example.com/b.mp4' } })
+    })
+    expect(setVideo).toHaveBeenCalledTimes(1)
+    expect(input.value).toBe('https://example.com/b.mp4')
+  })
+
+  it('discards a late unpublished video when a newer image wins', async () => {
+    const { setVideo, setImage, discardMedia } = mount()
+    let finish!: (key: string) => void
+    vi.mocked(saveVideo).mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const section = screen.getByText('drop an image here').parentElement!
+    const drop = (file: File): void => { fireEvent.drop(section, { dataTransfer: { files: [file] } }) }
+    drop(new File(['a'], 'a.mp4', { type: 'video/mp4' }))
+    await act(async () => { drop(new File(['b'], 'b.png', { type: 'image/png' })) })
+    await act(async () => { finish('late-key') })
+    expect(setImage).toHaveBeenCalledTimes(1)
+    expect(setVideo).not.toHaveBeenCalled()
+    expect(discardMedia).toHaveBeenCalledWith('video', 'late-key')
+  })
+
+  it('keeps a preset draft while disabled and represents a 37% scrim exactly', () => {
+    const { store } = mount()
+    fireEvent.change(screen.getByLabelText('Saved presets'), { target: { value: 'Night' } })
+    act(() => { store.actions.patch({ enabled: false }) })
+    act(() => { store.actions.patch({ enabled: true, scrim: 0.37 }) })
+    expect((screen.getByLabelText('Saved presets') as HTMLInputElement).value).toBe('Night')
+    const scrim = document.querySelectorAll<HTMLInputElement>('input[type="range"]')[2]!
+    expect(scrim.valueAsNumber).toBe(0.37)
+    expect(scrim.validity.stepMismatch).toBe(false)
+  })
+
+  it('cancels a pending background on undo and suppresses retry after editing the URL', async () => {
+    const { store, undo, setVideo } = mount()
+    const input = screen.getByLabelText('Load background from URL')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    let fail!: () => void
+    fetchSpy.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error('offline')) }))
+    fireEvent.change(input, { target: { value: 'https://example.com/old.mp4' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.change(input, { target: { value: 'https://example.com/new.mp4' } })
+    await act(async () => { fail() })
+    expect(screen.queryByText('Retry download')).toBeNull()
+    act(() => { store.actions.sync(store.getSnapshot().settings, 1, 'theme') })
+    fetchSpy.mockImplementationOnce(() => new Promise(() => {}))
+    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.click(screen.getByText('actions.undo'))
+    expect(fetchSpy.mock.calls[1]?.[1]?.signal?.aborted).toBe(true)
+    expect(undo).toHaveBeenCalledOnce()
+    expect(setVideo).not.toHaveBeenCalled()
+  })
+
+  it('keeps the URL and reports a non-persisted background', async () => {
+    const { setVideo, store } = mount()
+    const input = screen.getByLabelText('Load background from URL') as HTMLInputElement
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce({
+      ok: true, blob: async () => new Blob(['video'], { type: 'video/mp4' }),
+    } as Response)
+    setVideo.mockImplementationOnce(() => {
+      store.actions.patch({ backgroundVideo: 'video-key-1' })
+      return false
+    })
+    fireEvent.change(input, { target: { value: 'https://example.com/bg.mp4' } })
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+    expect(input.value).toBe('https://example.com/bg.mp4')
+    expect(screen.getByText('Cannot save background')).toBeDefined()
+    fireEvent.click(screen.getByText('Retry download'))
+    expect(setVideo).toHaveBeenCalledTimes(2)
+    expect(saveVideo).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(input.value).toBe('')
+  })
+
+  it('clears stale retry after a newer background selection', async () => {
+    const { store } = mount()
+    const input = screen.getByLabelText('Load background from URL')
+    vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('offline'))
+    fireEvent.change(input, { target: { value: 'https://example.com/bg.mp4' } })
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }) })
+    expect(screen.getByText('Retry download')).toBeDefined()
+    act(() => { store.actions.patch({ backgroundVideo: 'newer' }) })
+    expect(screen.queryByText('Retry download')).toBeNull()
+  })
+
+  it('aborts loading when another tab selects a different background', async () => {
+    const { store } = mount()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(() => new Promise(() => {}))
+    const input = screen.getByLabelText('Load background from URL')
+    fireEvent.change(input, { target: { value: 'https://example.com/bg.mp4' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    act(() => { store.actions.patch({ backgroundImage: 'newer' }) })
+    expect(fetchSpy.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+    expect(screen.queryByText('Cancel download')).toBeNull()
   })
 
   it('sliders write their settings fields including bidirectional scrim', () => {
@@ -514,7 +645,7 @@ describe('AppearanceCustomizerRow', () => {
 
     const topLeftCell = screen.getByRole('radio', { name: 'Top left' })
     fireEvent.click(topLeftCell)
-    expect(b.applyPatch).toHaveBeenCalledWith({ backgroundPositionX: 0, backgroundPositionY: 0 })
+    expect(b.applyPatch).toHaveBeenCalledWith({ backgroundPositionX: 0, backgroundPositionY: 0 }, false)
     expect(topLeftCell.getAttribute('aria-checked')).toBe('true')
 
     cleanup()
@@ -522,41 +653,6 @@ describe('AppearanceCustomizerRow', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Bottom right' }))
     expect(fallback.set).toHaveBeenCalledWith('backgroundPositionX', 100)
     expect(fallback.set).toHaveBeenCalledWith('backgroundPositionY', 100)
-  })
-
-  it('material preset chips apply all 7 surface tokens and reflect active match', () => {
-    const b = mount({ withApplyPatch: true })
-    const solidChip = screen.getByRole('button', { name: 'Solid' })
-    const frostedChip = screen.getByRole('button', { name: 'Frosted' })
-    const translucentChip = screen.getByRole('button', { name: 'Translucent' })
-    const clearChip = screen.getByRole('button', { name: 'Clear' })
-
-    expect(solidChip.getAttribute('aria-pressed')).toBe('true')
-    expect(frostedChip.getAttribute('aria-pressed')).toBe('false')
-    expect(clearChip.getAttribute('aria-pressed')).toBe('false')
-
-    fireEvent.click(frostedChip)
-    expect(b.applyPatch).toHaveBeenCalledWith({
-      ...MATERIAL_PRESETS.frosted,
-      sidebarOpaque: false,
-    })
-    expect(frostedChip.getAttribute('aria-pressed')).toBe('true')
-    expect(solidChip.getAttribute('aria-pressed')).toBe('false')
-
-    fireEvent.click(translucentChip)
-    expect(b.applyPatch).toHaveBeenCalledWith({
-      ...MATERIAL_PRESETS.translucent,
-      sidebarOpaque: false,
-    })
-    expect(translucentChip.getAttribute('aria-pressed')).toBe('true')
-
-    fireEvent.click(clearChip)
-    expect(b.applyPatch).toHaveBeenCalledWith({
-      ...MATERIAL_PRESETS.clear,
-      sidebarOpaque: false,
-    })
-    expect(clearChip.getAttribute('aria-pressed')).toBe('true')
-    expect(translucentChip.getAttribute('aria-pressed')).toBe('false')
   })
 
   it('v2 snapshot import applies light, dark, and visual alphas atomically via applyPatch', () => {
@@ -716,7 +812,13 @@ describe('AppearanceCustomizerRow', () => {
 
     expect(deleteVideo).not.toHaveBeenCalled()
     expect(b.setVideo).not.toHaveBeenCalled()
-    expect(screen.getByText('Could not load that URL — check the network or the address')).toBeDefined()
+    expect(screen.getByText('Cannot save background')).toBeDefined()
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true, blob: async () => new Blob(['video'], { type: 'video/mp4' }),
+    } as Response)
+    await act(async () => { fireEvent.click(screen.getByText('Retry download')) })
+    expect(b.setVideo).toHaveBeenCalledWith('video-key-1')
+    expect(screen.queryByText('Retry download')).toBeNull()
   })
 
   it('delegates previous video cleanup to setVideo on upload and remove without calling deleteVideo directly', async () => {
@@ -729,6 +831,7 @@ describe('AppearanceCustomizerRow', () => {
     })
     b.setVideo.mockImplementationOnce(() => {
       callOrder.push('setVideo')
+      return true
     })
 
     const input = document.querySelector('input[accept^="video/mp4"]')
@@ -774,7 +877,7 @@ describe('AppearanceCustomizerRow', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Load' }))
       await new Promise(resolve => { setTimeout(resolve, 0) })
     })
-    expect(fetchSpy).toHaveBeenCalledWith('https://example.com/clip.mp4', { mode: 'cors' })
+    expect(fetchSpy).toHaveBeenCalledWith('https://example.com/clip.mp4', { mode: 'cors', signal: expect.any(AbortSignal) })
     expect(b.setVideo).toHaveBeenCalledWith('video-key-1')
     expect(screen.queryByText('That is not a video file')).toBeNull()
 

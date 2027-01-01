@@ -1,8 +1,7 @@
 /**
  * Loading background media from a remote URL: fetch the resource, then feed
  * it through the same image/video pipelines as local uploads (preparation,
- * darkness sampling, IndexedDB storage). CORS-unfriendly hosts are reported
- * as a distinct user-facing error instead of a silent failure.
+ * darkness sampling, IndexedDB storage).
  */
 
 import { MAX_INPUT_BYTES, prepareImage, type PreparedImage } from './image.ts'
@@ -15,7 +14,7 @@ export type UrlMediaKind = 'image' | 'video'
 const VIDEO_EXT = /\.(mp4|webm|ogv|ogg|mov|mkv|m4v)([?#]|$)/i
 
 /** User-facing failure codes for remote loads. */
-export type UrlLoadError = 'network' | 'cors' | 'http' | 'type' | 'size'
+export type UrlLoadError = 'network' | 'processing' | 'storage' | 'http' | 'type' | 'size'
 
 /** A remote-load failure carrying a user-facing code. */
 export class UrlLoadFailure extends Error {
@@ -37,29 +36,50 @@ export function classifyUrl(url: string): UrlMediaKind {
   return VIDEO_EXT.test(url) ? 'video' : 'image'
 }
 
-/**
- * Fetch a remote resource as a blob, mapping failures to user-facing codes.
- * @param url - the remote URL.
- * @returns the fetched blob.
- * @throws UrlLoadFailure with a 'cors', 'http' or 'network' code.
- */
-export async function fetchBlob(url: string): Promise<Blob> {
-  let response: Response
+interface DownloadOptions {
+  signal: AbortSignal
+  progress: (bytes: number, total: number) => void
+}
+
+/** Bound the decoded stream even if Content-Length is missing or inaccurate. */
+export async function fetchBlob(url: string, options?: DownloadOptions): Promise<Blob> {
+  const max = classifyUrl(url) === 'video' ? MAX_VIDEO_BYTES : MAX_INPUT_BYTES
+  let bytes = 0
   try {
-    response = await fetch(url, { mode: 'cors' })
-  } catch {
-    // A cross-origin request without CORS headers rejects with a TypeError.
-    throw new UrlLoadFailure('cors')
-  }
-  if (!response.ok) throw new UrlLoadFailure('http')
-  let blob: Blob
-  try {
-    blob = await response.blob()
-  } catch {
+    const response = await fetch(url, { mode: 'cors', signal: options?.signal })
+    const encoding = response.headers?.get('content-encoding')
+    const length = Number(response.headers?.get('content-length'))
+    // A compressed Content-Length counts transfer bytes, not decoded bytes.
+    const total = (!encoding || encoding === 'identity') && length > 0 ? length : 0
+    if (!response.ok || total > max) {
+      void response.body?.cancel().catch(() => {})
+      throw new UrlLoadFailure(response.ok ? 'size' : 'http')
+    }
+    let body = response
+    if (response.body) {
+      let last = -1
+      const stream = response.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          bytes += chunk.byteLength
+          if (bytes > max) throw new UrlLoadFailure('size')
+          const tick = total ? Math.min(99, Math.floor(bytes * 100 / total)) : Math.floor(bytes / 1048576)
+          if (tick !== last) options?.progress(bytes, total)
+          last = tick
+          controller.enqueue(chunk)
+        },
+      }))
+      body = new Response(stream, { headers: response.headers })
+    }
+    const blob = await body.blob()
+    if (blob.size === 0) throw new UrlLoadFailure('network')
+    if (blob.size > max) throw new UrlLoadFailure('size')
+    return blob
+  } catch (error) {
+    if (bytes > max) throw new UrlLoadFailure('size')
+    if (error instanceof UrlLoadFailure) throw error
+    // Browsers deliberately expose CORS and transport failures identically.
     throw new UrlLoadFailure('network')
   }
-  if (blob.size === 0) throw new UrlLoadFailure('network')
-  return blob
 }
 
 /**
@@ -87,13 +107,17 @@ function mimeFor(kind: UrlMediaKind): string {
  * @returns the prepared result (blob + darkness flag).
  * @throws UrlLoadFailure with a 'type' or 'size' code past the fetch stage.
  */
-export async function loadImageFromUrl(url: string): Promise<PreparedImage> {
+export async function loadImageFromUrl(url: string, options?: DownloadOptions): Promise<PreparedImage> {
   const kind = classifyUrl(url)
-  const blob = await fetchBlob(url)
+  const blob = await fetchBlob(url, options)
   const type = blob.type === '' ? mimeFor(kind) : blob.type
   if (!type.startsWith('image/')) throw new UrlLoadFailure('type')
   if (blob.size > MAX_INPUT_BYTES) throw new UrlLoadFailure('size')
-  return prepareImage(new File([blob], urlToName(url), { type }))
+  try {
+    return await prepareImage(new File([blob], urlToName(url), { type }))
+  } catch {
+    throw new UrlLoadFailure('processing')
+  }
 }
 
 /**
@@ -102,9 +126,9 @@ export async function loadImageFromUrl(url: string): Promise<PreparedImage> {
  * @returns the video file.
  * @throws UrlLoadFailure with a 'type' or 'size' code past the fetch stage.
  */
-export async function loadVideoFromUrl(url: string): Promise<File> {
+export async function loadVideoFromUrl(url: string, options?: DownloadOptions): Promise<File> {
   const kind = classifyUrl(url)
-  const blob = await fetchBlob(url)
+  const blob = await fetchBlob(url, options)
   const type = blob.type === '' ? mimeFor(kind) : blob.type
   if (!type.startsWith('video/')) throw new UrlLoadFailure('type')
   if (blob.size > MAX_VIDEO_BYTES) throw new UrlLoadFailure('size')

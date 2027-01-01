@@ -1,6 +1,6 @@
 /**
  * Appearance snapshot & color scheme export/import: a portable JSON carrier for
- * color roles (v1) and non-media visual settings (v2), plus material presets.
+ * color roles (v1) and non-media visual settings (v2).
  * Pure functions — no DOM, no storage — so the format is unit-testable and
  * shared by the settings row and saved presets.
  */
@@ -81,55 +81,6 @@ export interface ParsedColorSchemeResult extends Partial<Record<AppearanceRole, 
   dark?: Partial<Record<AppearanceRole, string>>
   appearance?: Partial<AppearanceVisualSettings>
   version?: number
-}
-
-/** Material preset identifiers for glass/translucency quick-picks. */
-export type MaterialPresetId = 'solid' | 'frosted' | 'translucent' | 'clear'
-
-/** Visual token subset controlled by a material preset. */
-export type MaterialPresetValues = Pick<
-  AppearanceVisualSettings,
-  'surfaceAlpha' | 'sidebarAlpha' | 'modalAlpha' | 'popoverAlpha' | 'inputAlpha' | 'codeAlpha' | 'glassBlur'
->
-
-/** Built-in surface material presets. */
-export const MATERIAL_PRESETS: Record<MaterialPresetId, MaterialPresetValues> = {
-  solid: {
-    surfaceAlpha: 1,
-    sidebarAlpha: 1,
-    modalAlpha: 1,
-    popoverAlpha: 1,
-    inputAlpha: 1,
-    codeAlpha: 1,
-    glassBlur: 0,
-  },
-  frosted: {
-    surfaceAlpha: 0.72,
-    sidebarAlpha: 0.78,
-    modalAlpha: 0.88,
-    popoverAlpha: 0.92,
-    inputAlpha: 0.78,
-    codeAlpha: 0.76,
-    glassBlur: 12,
-  },
-  translucent: {
-    surfaceAlpha: 0.35,
-    sidebarAlpha: 0.45,
-    modalAlpha: 0.82,
-    popoverAlpha: 0.9,
-    inputAlpha: 0.55,
-    codeAlpha: 0.45,
-    glassBlur: 6,
-  },
-  clear: {
-    surfaceAlpha: 0,
-    sidebarAlpha: 0,
-    modalAlpha: 0,
-    popoverAlpha: 0,
-    inputAlpha: 0,
-    codeAlpha: 0,
-    glassBlur: 5,
-  },
 }
 
 /**

@@ -4,7 +4,7 @@
  * blob lives here and is streamed into the background layer on demand.
  * Database open/upgrade lives in blob-db.ts (shared with image-store).
  */
-import { newBlobKey, runBlobTx, VIDEO_STORE } from './blob-db.ts'
+import { deleteBlob, newBlobKey, runBlobTx, VIDEO_STORE } from './blob-db.ts'
 
 /** Video upload cap (bytes); larger files are refused up front. Matches the
  * image limit — videos are stored as Blob references in IndexedDB, so the
@@ -44,7 +44,7 @@ interface VideoRecord {
  * @param name - original file name.
  * @returns the record key to persist in the settings section.
  */
-export async function saveVideo(blob: Blob, name: string): Promise<string> {
+export async function saveVideo(blob: Blob, name: string, signal?: AbortSignal): Promise<string> {
   if (blob.size > MAX_VIDEO_BYTES) {
     throw new Error(`video exceeds the ${MAX_VIDEO_BYTES / 1024 / 1024}MB limit`)
   }
@@ -52,7 +52,7 @@ export async function saveVideo(blob: Blob, name: string): Promise<string> {
   // large video is never fully read into memory on the save path.
   const record: VideoRecord = { data: blob, name }
   const key = newBlobKey()
-  await runBlobTx(VIDEO_STORE, 'readwrite', store => store.put(record, key))
+  await runBlobTx(VIDEO_STORE, 'readwrite', store => store.put(record, key), { signal })
   return key
 }
 
@@ -75,6 +75,6 @@ export async function getVideo(key: string): Promise<Blob | undefined> {
  * @param key - record key to remove.
  * @returns settlement of the delete transaction.
  */
-export function deleteVideo(key: string): Promise<unknown> {
-  return runBlobTx(VIDEO_STORE, 'readwrite', store => store.delete(key))
+export function deleteVideo(key: string, canDelete?: () => boolean): Promise<unknown> {
+  return deleteBlob(VIDEO_STORE, key, canDelete)
 }

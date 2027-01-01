@@ -5,7 +5,10 @@
  * control, interface transparency/glass sliders, and color-scheme import/export.
  * All writes go through the injected face; the store round-trip reconciles.
  */
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { ColorField, Slider } from './AppearanceControls.tsx'
+import { useBackgroundLoader } from './useBackgroundLoader.tsx'
+import { derivePalette } from './image.ts'
 import clsx from 'clsx'
 import {
   IconPersonalizationOutline16,
@@ -14,22 +17,15 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
 import {
-  APPEARANCE_ROLES, BACKGROUND_FITS, LOW_POWER_MODES,
+  APPEARANCE_ROLES, DEFAULT_SETTINGS, BACKGROUND_FITS, LOW_POWER_MODES,
   type AppearanceRole, type AppearanceSettings, type AppearanceSettingsPatch, type ThemeMode,
 } from '../appearance-settings.ts'
-import { formatHex, isHexColor, parseHex } from './color.ts'
-import { ACCEPTED_IMAGE_TYPES, derivePalette, MAX_INPUT_BYTES, prepareImage } from './image.ts'
-import { getImage, saveImage } from './image-store.ts'
-import { ACCEPTED_VIDEO_TYPES, isVideoFile, MAX_VIDEO_BYTES, saveVideo } from './video-store.ts'
-import { classifyUrl, loadImageFromUrl, loadVideoFromUrl, urlToName, UrlLoadFailure, type UrlLoadError } from './url-load.ts'
+import { formatHex, parseHex } from './color.ts'
 import {
-  exportColorScheme, MATERIAL_PRESETS, parseColorScheme,
-  type AppearanceVisualSettings, type MaterialPresetId, type MaterialPresetValues,
+  exportColorScheme, parseColorScheme,
+  type AppearanceVisualSettings,
 } from './color-scheme.ts'
-import {
-  deleteSavedPreset, loadSavedPresets, MAX_PRESET_NAME_LENGTH, MAX_SAVED_PRESETS,
-  saveNamedPreset, subscribeSavedPresets, type SavedPreset,
-} from './saved-presets.ts'
+import { useSavedPresets } from './SavedPresets.tsx'
 import {
   LIGHT_PRESETS, DARK_PRESETS,
   BACKGROUND_BLUR_MAX, EMPHASIS_ALPHA_MAX, EMPHASIS_ALPHA_MIN, GLASS_BLUR_MAX,
@@ -43,13 +39,17 @@ export interface AppearanceCustomizerInjected {
   /** Update one settings field (optimistic + debounced persistence). */
   set: (field: keyof AppearanceSettings, value: string | number | boolean) => void
   /** Merge a partial settings patch atomically and flush immediately. */
-  applyPatch?: (partial: AppearanceSettingsPatch) => void
+  applyPatch?: (partial: AppearanceSettingsPatch, recordUndo?: boolean) => void
   /** Update one role color in a specific mode (light or dark). */
   setModeRole?: (mode: ThemeMode, role: AppearanceRole, value: string) => void
   /** Set or clear the background image (null removes it). */
-  setImage: (image: { url: string; imageDark: boolean } | null) => void
+  setImage: (image: { url: string; imageDark: boolean } | null) => boolean
   /** Set or clear the background video by its IndexedDB record key. */
-  setVideo: (key: string | null) => void
+  setVideo: (key: string | null) => boolean
+  /** Check the latest persisted background even before a storage event arrives. */
+  backgroundMatches: (image: string, video: string) => boolean
+  /** Collect an unpublished record after an interrupted save. */
+  discardMedia: (kind: 'image' | 'video', key: string) => void
   /** Apply one shipped preset to a specific mode. */
   applyModePreset?: (mode: ThemeMode, id: string) => void
   /** Apply a batch of role colors to a specific mode in one write. */
@@ -62,6 +62,8 @@ export interface AppearanceCustomizerInjected {
   applyColors: (colors: Partial<Record<AppearanceRole, string>>) => void
   /** Restore every setting to its stock value. */
   resetAll: () => void
+  undo: () => void | Promise<void>
+  cancelPendingUndo: () => void
 }
 
 /** Full component props: runtime share + store share + locale seat + injected face. */
@@ -132,115 +134,6 @@ function MoonIcon() {
 /** 3x3 focal point percentage stops for background media positioning. */
 const FOCAL_STOPS = [0, 50, 100] as const
 
-/** Material preset chip order in the Interface section. */
-const MATERIAL_PRESET_IDS: readonly MaterialPresetId[] = ['solid', 'frosted', 'translucent', 'clear']
-
-const MATERIAL_PRESET_FIELDS: ReadonlyArray<keyof MaterialPresetValues> = [
-  'surfaceAlpha',
-  'sidebarAlpha',
-  'modalAlpha',
-  'popoverAlpha',
-  'inputAlpha',
-  'codeAlpha',
-  'glassBlur',
-]
-
-function isMaterialPresetActive(settings: AppearanceSettings, values: MaterialPresetValues): boolean {
-  return MATERIAL_PRESET_FIELDS.every(field => Math.abs(settings[field] - values[field]) < 1e-6)
-}
-
-/** Freeze host transitions while a control is being dragged so rapid token
- * updates render at full frame rate (see the applier stylesheet rule). */
-const beginDragFreeze = (): void => { document.body.setAttribute('data-dsw-sliding', '') }
-const endDragFreeze = (): void => { document.body.removeAttribute('data-dsw-sliding') }
-
-/** One color field row: native swatch + hex text input. */
-function ColorField(props: {
-  label: string
-  value: string
-  stock: string
-  onChange: (hex: string) => void
-}) {
-  const { label, value, stock, onChange } = props
-  const effectiveValue = value === '' ? stock : value
-  const [draft, setDraft] = useState(effectiveValue)
-  useEffect(() => { setDraft(effectiveValue) }, [effectiveValue])
-  const commit = (): void => {
-    const hex = draft.trim().toLowerCase()
-    if (hex === effectiveValue.toLowerCase()) return
-    if (hex === '' || hex === stock.toLowerCase()) {
-      onChange('')
-      setDraft(stock)
-      return
-    }
-    if (isHexColor(hex)) {
-      onChange(hex)
-    } else {
-      setDraft(effectiveValue)
-    }
-  }
-  return (
-    <label className={css.colorField}>
-      <span className={css.colorLabel}>{label}</span>
-      <span className={css.colorSwatch} style={{ backgroundColor: effectiveValue }}>
-        <input
-          type="color"
-          className={css.colorSwatchInput}
-          aria-label={`${label} (color picker)`}
-          value={effectiveValue}
-          onPointerDown={beginDragFreeze}
-          onPointerCancel={endDragFreeze}
-          onBlur={endDragFreeze}
-          onChange={event => { onChange(event.target.value) }}
-        />
-      </span>
-      <input
-        type="text"
-        className={css.colorHex}
-        aria-label={`${label} (hex)`}
-        placeholder={stock}
-        value={draft}
-        spellCheck={false}
-        onChange={event => { setDraft(event.target.value) }}
-        onBlur={commit}
-        onKeyDown={event => { if (event.key === 'Enter') commit() }}
-      />
-    </label>
-  )
-}
-
-/** One labeled slider with a formatted value readout. */
-function Slider(props: {
-  label: string
-  value: number
-  min: number
-  max: number
-  step: number
-  format: (value: number) => string
-  onChange: (value: number) => void
-}) {
-  const { label, value, min, max, step, format, onChange } = props
-  return (
-    <div className={css.sliderRow}>
-      <span className={css.sliderLabel}>{label}</span>
-      <input
-        type="range"
-        className={css.slider}
-        aria-label={label}
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        onPointerDown={beginDragFreeze}
-        onPointerUp={endDragFreeze}
-        onPointerCancel={endDragFreeze}
-        onChange={event => { onChange(Number(event.target.value)) }}
-      />
-      <span className={css.sliderValue}>{format(value)}</span>
-    </div>
-  )
-}
-
 /** Whether the host document currently activates dark mode. */
 function detectHostDark(): boolean {
   if (typeof document === 'undefined') return false
@@ -258,92 +151,30 @@ function detectSystemReduced(): boolean {
   )
 }
 
-/** Map a remote-load failure code to the localized message key. */
-function urlErrorText(code: UrlLoadError, t: (key: AppearanceKey) => string): string {
-  const key: AppearanceKey = `background.urlError.${code}` as AppearanceKey
-  return t(key)
-}
-
-/** Map a local-read failure code to the localized message key ('read' keeps
- * the base key as the catch-all). A missing sub-key must never render as a
- * blank hint, so fall back to the catch-all message instead. */
-function localErrorText(prefix: 'background.readError' | 'background.videoError', code: 'type' | 'size' | 'read', t: (key: AppearanceKey) => string): string {
-  const key: AppearanceKey = (code === 'read' ? prefix : `${prefix}.${code}`) as AppearanceKey
-  const text = t(key)
-  return text === '' || text === key ? t(prefix) : text
-}
-
-/** Thumbnail for the stored wallpaper. Legacy tokens are inline data URLs
- * (rendered directly); current tokens are IndexedDB keys resolved to object
- * URLs, revoked when the token changes or the row unmounts. */
-function BackgroundThumb(props: { token: string }) {
-  const { token } = props
-  const [src, setSrc] = useState('')
-  useEffect(() => {
-    if (token === '') {
-      setSrc('')
-      return
-    }
-    if (token.startsWith('data:')) {
-      setSrc(token)
-      return
-    }
-    let stale = false
-    let objectUrl: string | undefined
-    void getImage(token).then(blob => {
-      if (blob === undefined || stale) return
-      objectUrl = URL.createObjectURL(blob)
-      setSrc(objectUrl)
-    })
-    return () => {
-      stale = true
-      if (objectUrl !== undefined) URL.revokeObjectURL(objectUrl)
-    }
-  }, [token])
-  if (src === '') return null
-  return <img className={css.thumb} src={src} alt="" />
-}
-
 /**
  * Render the appearance customizer row.
  * @param props - composed slot props.
  * @returns the row element tree.
  */
 export function AppearanceCustomizerRow({
-  t, useStore, set, applyPatch, setModeRole, setImage, setVideo,
+  t, useStore, set, applyPatch, setModeRole, setImage, setVideo, backgroundMatches, discardMedia,
   applyModePreset, applyModeColors, resetMode,
-  applyPreset, applyColors, resetAll,
+  applyPreset, applyColors, resetAll, undo, cancelPendingUndo,
 }: AppearanceCustomizerComponentProps) {
   const settings = useStore(s => s.settings)
+  const undoAt = useStore(s => s.undoAt)
   const videoPlaybackError = useStore(s => s.videoPlaybackError)
-  const [reading, setReading] = useState(false)
-  const [readError, setReadError] = useState<'type' | 'size' | 'read' | null>(null)
-  const [videoReading, setVideoReading] = useState(false)
-  const [videoError, setVideoError] = useState<'type' | 'size' | 'read' | null>(null)
-  const [dragging, setDragging] = useState(false)
-  const [urlDraft, setUrlDraft] = useState('')
-  const [urlReading, setUrlReading] = useState(false)
-  const [urlError, setUrlError] = useState<UrlLoadError | null>(null)
   const [schemeOpen, setSchemeOpen] = useState(false)
   const [schemeDraft, setSchemeDraft] = useState('')
   const [schemeError, setSchemeError] = useState(false)
   const [exported, setExported] = useState(false)
-  const [savedPresets, setSavedPresets] = useState<SavedPreset[]>(() => loadSavedPresets())
-  const [presetName, setPresetName] = useState('')
-  const [presetError, setPresetError] = useState(false)
   const exportTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const fileRef = useRef<HTMLInputElement | null>(null)
-  const videoRef = useRef<HTMLInputElement | null>(null)
   const settingsRef = useRef(settings)
   settingsRef.current = settings
 
   useEffect(() => () => {
     if (exportTimerRef.current !== null) clearTimeout(exportTimerRef.current)
   }, [])
-
-  useEffect(() => subscribeSavedPresets(items => {
-    setSavedPresets(items)
-  }), [])
 
   const [hostDarkMode, setHostDarkMode] = useState(detectHostDark)
   const currentHostMode: ThemeMode = hostDarkMode ? 'dark' : 'light'
@@ -414,109 +245,10 @@ export function AppearanceCustomizerRow({
     }
   }
 
-  const clearBackgroundErrors = (): void => {
-    setReadError(null)
-    setVideoError(null)
-    setUrlError(null)
-  }
+  const { controls, cancel, dragging, setDragging, onDrop } = useBackgroundLoader(
+    settings, t, { setImage, setVideo, backgroundMatches, discardMedia, cancelPendingUndo }, applyWallpaperPalette, videoPlaybackError,
+  )
 
-  const readFile = async (file: File | undefined): Promise<void> => {
-    if (file === undefined) return
-    clearBackgroundErrors()
-    // Pre-classify the common failures so the hint can say why; the same
-    // guards stay authoritative inside readImageFile.
-    if (!file.type.startsWith('image/')) {
-      setReadError('type')
-      return
-    }
-    if (file.size > MAX_INPUT_BYTES) {
-      setReadError('size')
-      return
-    }
-    setReading(true)
-    try {
-      const payload = await prepareImage(file)
-      // Store by reference; the settings only carry the record key.
-      const key = await saveImage(payload.blob, file.name)
-      setImage({ url: key, imageDark: payload.imageDark })
-      // Auto-palette: the wallpaper's dominant hue becomes the accent color
-      // and fills the untouched surface roles.
-      if (payload.accent !== null) applyWallpaperPalette(payload.accent, payload.imageDark)
-    } catch {
-      setReadError('read')
-    } finally {
-      setReading(false)
-    }
-  }
-  const readVideo = async (file: File | undefined): Promise<void> => {
-    if (file === undefined) return
-    clearBackgroundErrors()
-    if (!isVideoFile(file)) {
-      setVideoError('type')
-      return
-    }
-    if (file.size > MAX_VIDEO_BYTES) {
-      setVideoError('size')
-      return
-    }
-    setVideoReading(true)
-    try {
-      const key = await saveVideo(file, file.name)
-      setVideo(key)
-    } catch {
-      setVideoError('read')
-    } finally {
-      setVideoReading(false)
-    }
-  }
-  const removeVideo = (): void => {
-    clearBackgroundErrors()
-    setVideo(null)
-  }
-  const loadFromUrl = async (): Promise<void> => {
-    const url = urlDraft.trim()
-    if (url === '') return
-    clearBackgroundErrors()
-    setUrlReading(true)
-    try {
-      if (classifyUrl(url) === 'video') {
-        const file = await loadVideoFromUrl(url)
-        const key = await saveVideo(file, file.name)
-        setVideo(key)
-      } else {
-        const payload = await loadImageFromUrl(url)
-        // Store by reference (same rule as uploads).
-        const key = await saveImage(payload.blob, urlToName(url))
-        setImage({ url: key, imageDark: payload.imageDark })
-        // Auto-palette, same rule as uploads.
-        if (payload.accent !== null) applyWallpaperPalette(payload.accent, payload.imageDark)
-      }
-      setUrlDraft('')
-    } catch (error) {
-      setUrlError(error instanceof UrlLoadFailure ? error.code : 'network')
-    } finally {
-      setUrlReading(false)
-    }
-  }
-  const onPick = (event: ChangeEvent<HTMLInputElement>): void => {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    void readFile(file)
-  }
-  const onPickVideo = (event: ChangeEvent<HTMLInputElement>): void => {
-    const file = event.target.files?.[0]
-    event.target.value = ''
-    void readVideo(file)
-  }
-  const onDrop = (event: DragEvent<HTMLDivElement>): void => {
-    event.preventDefault()
-    setDragging(false)
-    const file = event.dataTransfer.files?.[0]
-    // Route by video-ness (MIME or extension), not MIME alone: empty-MIME
-    // containers like .mkv used to fall into the image path and die there.
-    if (file !== undefined && isVideoFile(file)) void readVideo(file)
-    else void readFile(file)
-  }
   const changeRole = (role: AppearanceRole, hex: string): void => {
     const normalized = hex.length === 4 ? formatHex(parseHex(hex)) : hex.toLowerCase()
     if (setModeRole) {
@@ -640,44 +372,21 @@ export function AppearanceCustomizerRow({
       setSchemeError(true)
     }
   }
-  const trimmedPresetName = presetName.trim()
-  const normalizedPresetKey = trimmedPresetName.slice(0, MAX_PRESET_NAME_LENGTH).trim().toLowerCase()
-  const isDuplicatePresetName = normalizedPresetKey !== '' && savedPresets.some(
-    preset => preset.name.toLowerCase() === normalizedPresetKey,
-  )
-  const isPresetsFull = savedPresets.length >= MAX_SAVED_PRESETS
-  const canSavePreset = normalizedPresetKey !== '' && (!isPresetsFull || isDuplicatePresetName)
-  const saveCurrentPreset = (): void => {
-    if (!canSavePreset) return
-    const result = saveNamedPreset(presetName, settings)
-    setSavedPresets(result.items)
-    if (!result.persisted) {
-      const matchedExisting = result.items.some(
-        preset => preset.name.toLowerCase() === normalizedPresetKey,
-      )
-      setPresetError(result.items.length < MAX_SAVED_PRESETS || matchedExisting)
-      return
-    }
-    setPresetError(false)
-    setPresetName('')
-  }
-  const applyMaterialPreset = (values: MaterialPresetValues): void => {
-    if (applyPatch) {
-      applyPatch({ ...values, sidebarOpaque: values.sidebarAlpha === 1 })
-      return
-    }
-    for (const field of MATERIAL_PRESET_FIELDS) {
-      set(field, values[field])
-    }
-  }
+  const savedPresets = useSavedPresets({ settings, t, applySnapshotPayload })
   const setFocalPosition = (x: number, y: number): void => {
     if (applyPatch) {
-      applyPatch({ backgroundPositionX: x, backgroundPositionY: y })
+      applyPatch({ backgroundPositionX: x, backgroundPositionY: y }, false)
       return
     }
     set('backgroundPositionX', x)
     set('backgroundPositionY', y)
   }
+
+  const undoButton = (
+    <button type="button" className={css.undo} onClick={() => { cancel(); void undo() }}>
+      {t('actions.undo')}
+    </button>
+  )
 
   return (
     <div className={css.page}>
@@ -695,7 +404,7 @@ export function AppearanceCustomizerRow({
           aria-checked={settings.enabled}
           aria-label={t('toggle.enabled')}
           className={clsx(css.switch, settings.enabled && css.switchOn)}
-          onClick={() => { set('enabled', !settings.enabled) }}
+          onClick={() => { cancel(); set('enabled', !settings.enabled) }}
         >
           <span className={css.switchThumb} aria-hidden="true" />
         </button>
@@ -736,7 +445,10 @@ export function AppearanceCustomizerRow({
           <div className={css.hint}>{t('mode.hint' as AppearanceKey)}</div>
 
           <div className={css.section}>
-            <div className={css.sectionTitle}>{t('presets.title')}</div>
+            <div className={css.sectionTitle}>
+              {t('presets.title')}
+              {undoAt === 'theme' && undoButton}
+            </div>
             <div className={css.chipRow} role="group">
               {presetsCatalog.map(preset => (
                 <button
@@ -774,95 +486,11 @@ export function AppearanceCustomizerRow({
             onDrop={onDrop}
           >
             <div className={css.sectionTitle}>{t('background.title')}</div>
-            <div className={css.uploadRow}>
-              <input
-                ref={fileRef}
-                className={css.fileInput}
-                type="file"
-                accept={ACCEPTED_IMAGE_TYPES.join(',')}
-                onChange={onPick}
-              />
-              <button
-                type="button"
-                className={css.ghostButton}
-                disabled={reading}
-                onClick={() => { fileRef.current?.click() }}
-              >
-                {reading
-                  ? t('background.reading')
-                  : settings.backgroundImage === ''
-                    ? t('background.upload')
-                    : t('background.replace')}
-              </button>
-              {settings.backgroundImage !== '' && (
-                <>
-                  <BackgroundThumb token={settings.backgroundImage} />
-                  <button type="button" className={css.ghostButton} onClick={() => { clearBackgroundErrors(); setImage(null) }}>
-                    {t('background.remove')}
-                  </button>
-                </>
-              )}
-              <input
-                ref={videoRef}
-                className={css.fileInput}
-                type="file"
-                accept={ACCEPTED_VIDEO_TYPES.join(',')}
-                onChange={onPickVideo}
-              />
-              <button
-                type="button"
-                className={css.ghostButton}
-                disabled={videoReading}
-                onClick={() => { videoRef.current?.click() }}
-              >
-                {videoReading
-                  ? t('background.reading')
-                  : settings.backgroundVideo !== ''
-                    ? t('background.videoReplace')
-                    : t('background.videoUpload')}
-              </button>
-              {settings.backgroundVideo !== '' && (
-                <button type="button" className={css.ghostButton} onClick={removeVideo}>
-                  {t('background.videoRemove')}
-                </button>
-              )}
-            </div>
-            <div className={css.urlRow}>
-              <input
-                type="url"
-                className={css.urlInput}
-                aria-label={t('background.url')}
-                placeholder={t('background.urlPlaceholder')}
-                value={urlDraft}
-                spellCheck={false}
-                onChange={event => { setUrlDraft(event.target.value); setUrlError(null) }}
-                onKeyDown={event => { if (event.key === 'Enter') void loadFromUrl() }}
-              />
-              <button
-                type="button"
-                className={css.ghostButton}
-                disabled={urlReading || urlDraft.trim() === ''}
-                onClick={() => { void loadFromUrl() }}
-              >
-                {urlReading ? t('background.urlLoading') : t('background.urlLoad')}
-              </button>
-            </div>
-            <div className={css.hint}>
-              {urlError !== null
-                ? urlErrorText(urlError, t)
-                : videoError !== null
-                  ? localErrorText('background.videoError', videoError, t)
-                  : videoPlaybackError && settings.backgroundVideo !== ''
-                    ? t('background.videoUnsupported')
-                    : settings.backgroundVideo !== ''
-                      ? t('background.videoHint')
-                      : readError !== null
-                        ? localErrorText('background.readError', readError, t)
-                        : t('background.dropHint')}
-            </div>
+            {controls}
             <Slider
               label={t('background.opacity')}
               value={settings.backgroundOpacity}
+              defaultValue={DEFAULT_SETTINGS.backgroundOpacity}
               min={0}
               max={1}
               step={0.01}
@@ -873,6 +501,7 @@ export function AppearanceCustomizerRow({
             <Slider
               label={t('background.blur')}
               value={settings.backgroundBlur}
+              defaultValue={DEFAULT_SETTINGS.backgroundBlur}
               min={0}
               max={BACKGROUND_BLUR_MAX}
               step={1}
@@ -882,9 +511,10 @@ export function AppearanceCustomizerRow({
             <Slider
               label={t('background.scrim')}
               value={settings.scrim}
+              defaultValue={DEFAULT_SETTINGS.scrim}
               min={-1}
               max={1}
-              step={0.05}
+              step={0.01}
               format={value => (value === 0 ? '0%' : `${value > 0 ? '+' : ''}${Math.round(value * 100)}%`)}
               onChange={value => { set('scrim', value) }}
             />
@@ -934,26 +564,6 @@ export function AppearanceCustomizerRow({
 
           <div className={css.section}>
             <div className={css.sectionTitle}>{t('surface.title')}</div>
-            <div className={css.controlRow}>
-              <span className={css.controlLabel}>{t('surface.material')}</span>
-              <div className={css.chipRow} role="group" aria-label={t('surface.material')}>
-                {MATERIAL_PRESET_IDS.map(id => {
-                  const values = MATERIAL_PRESETS[id]
-                  const active = isMaterialPresetActive(settings, values)
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      className={clsx(css.chip, active && css.chipSelected)}
-                      aria-pressed={active}
-                      onClick={() => { applyMaterialPreset(values) }}
-                    >
-                      {t(`material.${id}` as AppearanceKey)}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
             <div className={css.lowPowerRow}>
               <span className={css.lowPowerLabel}>{t('lowPower.title')}</span>
               <div className={css.segmented} role="radiogroup" aria-label={t('lowPower.title')}>
@@ -978,6 +588,7 @@ export function AppearanceCustomizerRow({
             <Slider
               label={t('surface.opacity')}
               value={settings.surfaceAlpha}
+              defaultValue={DEFAULT_SETTINGS.surfaceAlpha}
               min={0}
               max={1}
               step={0.01}
@@ -987,6 +598,7 @@ export function AppearanceCustomizerRow({
             <Slider
               label={t('surface.sidebarOpacity')}
               value={settings.sidebarAlpha}
+              defaultValue={DEFAULT_SETTINGS.sidebarAlpha}
               min={0}
               max={1}
               step={0.01}
@@ -998,6 +610,7 @@ export function AppearanceCustomizerRow({
             <Slider
               label={t('surface.modalOpacity')}
               value={settings.modalAlpha}
+              defaultValue={DEFAULT_SETTINGS.modalAlpha}
               min={0}
               max={1}
               step={0.01}
@@ -1007,6 +620,7 @@ export function AppearanceCustomizerRow({
             <Slider
               label={t('surface.popoverOpacity')}
               value={settings.popoverAlpha}
+              defaultValue={DEFAULT_SETTINGS.popoverAlpha}
               min={0}
               max={1}
               step={0.01}
@@ -1016,6 +630,7 @@ export function AppearanceCustomizerRow({
             <Slider
               label={t('surface.inputOpacity')}
               value={settings.inputAlpha}
+              defaultValue={DEFAULT_SETTINGS.inputAlpha}
               min={0}
               max={1}
               step={0.01}
@@ -1025,6 +640,7 @@ export function AppearanceCustomizerRow({
             <Slider
               label={t('surface.codeOpacity')}
               value={settings.codeAlpha}
+              defaultValue={DEFAULT_SETTINGS.codeAlpha}
               min={0}
               max={1}
               step={0.01}
@@ -1034,6 +650,7 @@ export function AppearanceCustomizerRow({
             <Slider
               label={t('surface.emphasis')}
               value={settings.emphasisAlpha}
+              defaultValue={DEFAULT_SETTINGS.emphasisAlpha}
               min={EMPHASIS_ALPHA_MIN}
               max={EMPHASIS_ALPHA_MAX}
               step={0.01}
@@ -1043,6 +660,7 @@ export function AppearanceCustomizerRow({
             <Slider
               label={t('surface.glass')}
               value={settings.glassBlur}
+              defaultValue={DEFAULT_SETTINGS.glassBlur}
               min={0}
               max={GLASS_BLUR_MAX}
               step={1}
@@ -1053,7 +671,10 @@ export function AppearanceCustomizerRow({
           </div>
 
           <div className={css.section}>
-            <div className={css.sectionTitle}>{t('scheme.title')}</div>
+            <div className={css.sectionTitle}>
+              {t('scheme.title')}
+              {undoAt === 'snapshot' && undoButton}
+            </div>
             <div className={css.uploadRow}>
               <button type="button" className={css.ghostButton} onClick={() => { void doExport() }}>
                 {t('scheme.export')}
@@ -1092,75 +713,17 @@ export function AppearanceCustomizerRow({
                 </div>
               </div>
             )}
-            <div className={css.savedPresetsBlock}>
-              <div className={css.sectionTitle}>{t('savedPresets.title')}</div>
-              <div className={css.presetSaveRow}>
-                <input
-                  type="text"
-                  className={css.presetInput}
-                  aria-label={t('savedPresets.title')}
-                  placeholder={t('savedPresets.placeholder')}
-                  maxLength={MAX_PRESET_NAME_LENGTH}
-                  value={presetName}
-                  onChange={event => { setPresetName(event.target.value); setPresetError(false) }}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter' && !event.nativeEvent?.isComposing) {
-                      event.preventDefault()
-                      saveCurrentPreset()
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className={css.ghostButton}
-                  disabled={!canSavePreset}
-                  onClick={saveCurrentPreset}
-                >
-                  {t('savedPresets.save')}
-                </button>
-              </div>
-              {isPresetsFull && <div className={css.hint}>{t('savedPresets.full')}</div>}
-              {presetError && <div className={css.error} role="alert">{t('savedPresets.storageError')}</div>}
-              {savedPresets.length === 0 ? (
-                <div className={css.hint}>{t('savedPresets.empty')}</div>
-              ) : (
-                <div className={css.savedPresetList} role="group" aria-label={t('savedPresets.title')}>
-                  {savedPresets.map(preset => (
-                    <div key={preset.id} className={css.savedPresetItem}>
-                      <button
-                        type="button"
-                        className={css.savedPresetApply}
-                        onClick={() => { applySnapshotPayload(preset.snapshot) }}
-                      >
-                        {preset.name}
-                      </button>
-                      <button
-                        type="button"
-                        className={css.savedPresetDelete}
-                        aria-label={`${t('savedPresets.delete')}: ${preset.name}`}
-                        title={t('savedPresets.delete')}
-                        onClick={() => {
-                          const result = deleteSavedPreset(preset.id)
-                          setSavedPresets(result.items)
-                          setPresetError(!result.persisted)
-                        }}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            {savedPresets}
           </div>
 
           <div className={css.footer}>
             <button type="button" className={css.ghostButton} onClick={() => { resetMode?.(activeMode) }}>
               {t('actions.resetMode')}
             </button>
-            <button type="button" className={css.ghostButton} onClick={resetAll}>
+            <button type="button" className={css.ghostButton} onClick={() => { cancel(); resetAll() }}>
               {t('actions.reset')}
             </button>
+            {undoAt === 'reset' && undoButton}
           </div>
         </div>
       )}

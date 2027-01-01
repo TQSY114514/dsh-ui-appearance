@@ -499,6 +499,19 @@ describe('AppearanceApplier', () => {
     expect(layer.querySelector('video')).toBeNull()
   })
 
+  it('honors fully transparent menu hover and active navigation in both modes', () => {
+    const applier = new AppearanceApplier(fakeCtx().ctx)
+    applier.apply(full({ modalAlpha: 0, popoverAlpha: 0 }))
+    for (const mode of ['light', 'dark']) {
+      const token = (name: string): string => document.body.style.getPropertyValue(`--dsw-appearance-${name}-${mode}`)
+      expect(token('modal-l1')).toMatch(/, 0\)$/)
+      expect(token('popover-l1')).toMatch(/, 0\)$/)
+      expect(token('modal-nav-active')).toMatch(/, 0\)$/)
+      expect(token('popover-hover')).toMatch(/, 0\)$/)
+    }
+    applier.dispose()
+  })
+
   it('reports a video that fails to decode and clears the layer', async () => {
     const { ctx } = fakeCtx()
     const applier = new AppearanceApplier(ctx)
@@ -515,6 +528,9 @@ describe('AppearanceApplier', () => {
     layer.querySelector('video')!.onerror!(new Event('error'))
     expect(onVideoPlaybackError).toHaveBeenCalledTimes(1)
     expect(onVideoPlaybackError).toHaveBeenCalledWith(true)
+    const reads = videoMock.pending.length
+    applier.apply(full({ backgroundVideo: 'key-3', surfaceAlpha: 0.45 }))
+    expect(videoMock.pending).toHaveLength(reads)
     expect(layer.hasAttribute('data-video')).toBe(false)
     applier.dispose()
   })

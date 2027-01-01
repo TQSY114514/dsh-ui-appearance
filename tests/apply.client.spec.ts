@@ -4,6 +4,7 @@ import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SETTINGS, type AppearanceSettings } from '../src/appearance-settings.ts'
 import { BG_LAYER_ID, STYLE_ID } from '../src/client/applier.ts'
+import * as blobDb from '../src/client/blob-db.ts'
 import { buildSnapshotObject } from '../src/client/color-scheme.ts'
 import { apply, SETTINGS_NS, STORAGE_KEY } from '../src/client/index.ts'
 import * as imageStore from '../src/client/image-store.ts'
@@ -78,6 +79,11 @@ function storedSettings(): AppearanceSettings | undefined {
 
 beforeEach(() => {
   localStorage.clear()
+  sessionStorage.clear()
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:video-test')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+  vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined)
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
 })
 
 afterEach(() => {
@@ -90,6 +96,453 @@ afterEach(() => {
 })
 
 describe('apply write path (localStorage)', () => {
+  it('undoes a reset without deleting the restored media and expires on a later edit', async () => {
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+    const { face, store } = mount()
+    const key = await videoStore.saveVideo(new Blob(['clip']), 'clip.mp4')
+    face.setVideo(key)
+    face.resetAll()
+    expect(store.getSnapshot().undoAt).not.toBeNull()
+    expect(del).not.toHaveBeenCalled()
+    await face.undo()
+    expect(storedSettings()?.backgroundVideo).toBe(key)
+    expect(store.getSnapshot().undoAt).toBeNull()
+    expect(del).not.toHaveBeenCalled()
+    face.resetAll()
+    face.set('surfaceAlpha', 0.6)
+    expect(del).toHaveBeenCalledWith(key, expect.any(Function))
+    expect(store.getSnapshot().undoAt).toBeNull()
+  })
+
+  it.each([true, false])('serializes video undo against another tab closing after reset (undo first: %s)', async undoFirst => {
+    const key = await videoStore.saveVideo(new Blob(['clip']), 'clip.mp4')
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, backgroundVideo: key, glassBlur: 8 }))
+    const disposerStart = effectDisposers.length
+    const first = mount()
+    const closeFirst = effectDisposers.splice(disposerStart)
+    const second = mount()
+    const sharedSettings = localStorage.getItem(STORAGE_KEY)
+    first.face.resetAll()
+    // The second tab already read the old value before the first tab saved.
+    vi.spyOn(Storage.prototype, 'getItem').mockReturnValueOnce(sharedSettings)
+    second.face.resetAll()
+    expect(first.store.getSnapshot().undoAt).toBe('reset')
+    expect(second.store.getSnapshot().undoAt).toBe('reset')
+    const close = (): void => { closeFirst.reverse().forEach(dispose => { dispose() }) }
+    if (undoFirst) {
+      const undo = second.face.undo()
+      close()
+      await undo
+    } else {
+      close()
+      await vi.waitFor(async () => { expect(await videoStore.getVideo(key)).toBeUndefined() })
+      await second.face.undo()
+    }
+    expect(storedSettings()?.glassBlur).toBe(8)
+    expect(storedSettings()?.backgroundVideo).toBe(undoFirst ? key : '')
+    expect((await videoStore.getVideo(key)) !== undefined).toBe(undoFirst)
+  })
+
+  it('honors a video undo clicked just before expiry even if IndexedDB answers after it', async () => {
+    vi.useFakeTimers()
+    try {
+      let finish: (() => void) | undefined
+      vi.spyOn(blobDb, 'inspectBackground').mockImplementation((_image, _video, restore) =>
+        new Promise(resolve => {
+          finish = () => { restore(true, true); resolve() }
+        }),
+      )
+      const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+      const { face, store } = mount()
+      face.setVideo('last-second')
+      face.resetAll()
+      vi.advanceTimersByTime(14999)
+      const undo = face.undo()
+      vi.advanceTimersByTime(100)
+      expect(store.getSnapshot().undoAt).toBe('reset')
+      expect(del).not.toHaveBeenCalled()
+      finish?.()
+      await undo
+      expect(storedSettings()?.backgroundVideo).toBe('last-second')
+      expect(store.getSnapshot().undoAt).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ends a blocked media undo attempt and ignores a late lookup after the window closes', async () => {
+    vi.useFakeTimers()
+    try {
+      let finish: (() => void) | undefined
+      vi.spyOn(blobDb, 'inspectBackground').mockImplementation((_image, _video, restore) =>
+        new Promise(resolve => {
+          finish = () => { restore(true, true); resolve() }
+        }),
+      )
+      const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+      const { face, store } = mount()
+      face.setVideo('blocked-undo')
+      face.resetAll()
+      vi.advanceTimersByTime(14999)
+      const undo = face.undo()
+      await vi.advanceTimersByTimeAsync(5000)
+      await undo
+      finish?.()
+      expect(store.getSnapshot().undoAt).toBeNull()
+      expect(storedSettings()?.backgroundVideo).toBe('')
+      expect(del).toHaveBeenCalledExactlyOnceWith('blocked-undo', expect.any(Function))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('cancels an in-flight undo when a newer background selection starts', async () => {
+    let finish: (() => void) | undefined
+    vi.spyOn(blobDb, 'inspectBackground').mockImplementation((_image, _video, restore) =>
+      new Promise(resolve => { finish = () => { restore(true, true); resolve() } }),
+    )
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+    const { face, store } = mount()
+    face.setVideo('older-video')
+    face.resetAll()
+    const undo = face.undo()
+    face.cancelPendingUndo()
+    finish?.()
+    await undo
+    expect(storedSettings()?.backgroundVideo).toBe('')
+    expect(store.getSnapshot().undoAt).toBe('reset')
+    expect(del).not.toHaveBeenCalled()
+    face.setVideo('newer-video')
+    expect(store.getSnapshot().undoAt).toBeNull()
+    expect(del).toHaveBeenCalledExactlyOnceWith('older-video', expect.any(Function))
+  })
+
+  it('undoes a snapshot without looking up existing media whose keys did not change', () => {
+    const inspect = vi.spyOn(blobDb, 'inspectBackground')
+    const { face } = mount()
+    face.setImage({ url: 'existing-key', imageDark: true })
+    face.applyPatch!({ glassBlur: 8 })
+    face.undo()
+    expect(inspect).not.toHaveBeenCalled()
+    expect(storedSettings()?.glassBlur).toBe(0)
+    expect(storedSettings()?.backgroundImage).toBe('existing-key')
+  })
+
+  it('invalidates snapshot undo if another tab has written newer settings', () => {
+    const { face, store } = mount()
+    face.applyPatch!({ light: { accent: '#123456' } })
+    expect(store.getSnapshot().undoAt).not.toBeNull()
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, surfaceAlpha: 0.3 }))
+    face.undo!()
+    expect(store.getSnapshot().settings.surfaceAlpha).toBe(0.3)
+    expect(storedSettings()?.surfaceAlpha).toBe(0.3)
+  })
+
+  it('collects reset media when a cross-tab edit invalidates undo, except restored keys', () => {
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+    const { face, store } = mount()
+    for (const key of ['restored', 'discarded']) {
+      face.setVideo(key)
+      face.resetAll()
+      expect(del).not.toHaveBeenCalled()
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        ...DEFAULT_SETTINGS, surfaceAlpha: 0.7, backgroundVideo: key === 'restored' ? key : '',
+      }))
+      window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+      expect(store.getSnapshot().undoAt).toBeNull()
+      if (key === 'restored') {
+        expect(del).not.toHaveBeenCalled()
+        face.setVideo(null)
+        del.mockClear()
+      }
+    }
+    expect(del).toHaveBeenCalledExactlyOnceWith('discarded', expect.any(Function))
+  })
+
+  it('expires undo after 15 seconds without deleting media after a failed reset write', () => {
+    vi.useFakeTimers()
+    try {
+      const del = vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
+      const { store, face } = mount()
+      face.setImage({ url: 'wallpaper', imageDark: false })
+      const quota = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota') })
+      face.resetAll()
+      vi.advanceTimersByTime(15000)
+      expect(store.getSnapshot().undoAt).toBeNull()
+      expect(del).not.toHaveBeenCalled()
+      quota.mockRestore()
+      face.set('surfaceAlpha', 0.6)
+      expect(del).toHaveBeenCalledExactlyOnceWith('wallpaper', expect.any(Function))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps undo across no-op resets and cached navigation and handles position-only snapshots', () => {
+    const { store, face } = mount()
+    face.applyPatch!({ backgroundPositionX: 10 })
+    expect(store.getSnapshot().undoAt).not.toBeNull()
+    face.resetAll()
+    face.resetAll()
+    window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+    expect(store.getSnapshot().undoAt).not.toBeNull()
+    face.undo!()
+    expect(storedSettings()?.backgroundPositionX).toBe(10)
+  })
+
+  it('retains cleanup keys until the delete transaction succeeds across reloads', async () => {
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+    const { face } = mount()
+    face.setVideo('retired')
+    face.resetAll()
+    window.dispatchEvent(new PageTransitionEvent('pagehide'))
+    del.mockClear()
+    mount()
+    expect(del).toHaveBeenCalledExactlyOnceWith('retired', expect.any(Function))
+    // Another immediate reload still sees the pending deletion.
+    mount()
+    expect(del).toHaveBeenCalledTimes(2)
+    await Promise.resolve()
+    del.mockClear()
+    mount()
+    expect(del).not.toHaveBeenCalled()
+  })
+
+  it('undoes a mode reset and rejects stale media before a storage event arrives', () => {
+    const { face } = mount()
+    face.setModeRole!('light', 'accent', '#123456')
+    face.resetMode!('light')
+    face.undo!()
+    expect(storedSettings()?.light.accent).toBe('#123456')
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, backgroundVideo: 'newer' }))
+    expect(face.backgroundMatches!('', '')).toBe(false)
+  })
+
+  it('keeps the replacement instance cleanup journal when an old deletion finishes', async () => {
+    const completions: Array<() => void> = []
+    vi.spyOn(videoStore, 'deleteVideo').mockImplementation(() =>
+      new Promise(resolve => { completions.push(() => { resolve(undefined) }) }),
+    )
+    const journalKey = 'dsh-ui-appearance.reload-cleanup'
+    const { face: first } = mount()
+    first.discardMedia('video', 'old')
+    while (effectDisposers.length > 0) effectDisposers.pop()?.()
+    const { face: second } = mount()
+    second.discardMedia('video', 'new')
+    expect(completions).toHaveLength(3)
+    completions[0]?.()
+    await Promise.resolve()
+    expect(JSON.parse(sessionStorage.getItem(journalKey) ?? '{}').videos).toEqual(['old', 'new'])
+    completions[1]?.()
+    await Promise.resolve()
+    expect(JSON.parse(sessionStorage.getItem(journalKey) ?? '{}').videos).toEqual(['new'])
+    completions[2]?.()
+    await Promise.resolve()
+    expect(sessionStorage.getItem(journalKey)).toBeNull()
+  })
+
+  it('clears an old cleanup entry when another tab restored the referenced video', async () => {
+    let complete: (() => void) | undefined
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockImplementation((_key, canDelete) =>
+      new Promise(resolve => {
+        complete = () => {
+          expect(canDelete?.()).toBe(false)
+          resolve(undefined)
+        }
+      }),
+    )
+    const { face } = mount()
+    face.discardMedia('video', 'restored')
+    while (effectDisposers.length > 0) effectDisposers.pop()?.()
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, backgroundVideo: 'restored' }))
+    complete?.()
+    await Promise.resolve()
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(DEFAULT_SETTINGS))
+    mount()
+    expect(del).toHaveBeenCalledOnce()
+  })
+
+  it('retries failed cleanup of a cancelled save on the next commit', async () => {
+    const { face } = mount()
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockRejectedValueOnce(new Error('busy')).mockResolvedValue(undefined)
+    face.discardMedia!('video', 'cancelled')
+    await Promise.resolve()
+    face.set('glassBlur', 8)
+    expect(del).toHaveBeenCalledTimes(2)
+    expect(del).toHaveBeenLastCalledWith('cancelled', expect.any(Function))
+  })
+
+  it('does not discard a newer undo on a delayed storage notification', () => {
+    const { store, face } = mount()
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, glassBlur: 8 }))
+    face.resetAll()
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
+    expect(store.getSnapshot().undoAt).not.toBeNull()
+    face.undo()
+    expect(storedSettings()?.glassBlur).toBe(8)
+  })
+
+  it('rearms the remaining undo time after a cached page returns', () => {
+    vi.useFakeTimers()
+    try {
+      const { store, face } = mount()
+      face.set('glassBlur', 6)
+      face.resetAll()
+      window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+      vi.setSystemTime(Date.now() + 13000)
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))
+      expect(store.getSnapshot().undoAt).not.toBeNull()
+      vi.advanceTimersByTime(2000)
+      expect(store.getSnapshot().undoAt).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('applies a remote edit first observed at undo expiry', () => {
+    vi.useFakeTimers()
+    try {
+      const { face, overrideTokens } = mount()
+      face.set('glassBlur', 6)
+      face.resetAll()
+      overrideTokens.mockClear()
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, surfaceAlpha: 0.3 }))
+      vi.advanceTimersByTime(15100)
+      expect(overrideTokens).toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('treats an inline image migration as the same background for pending uploads', async () => {
+    const legacy = 'data:image/png;base64,AAAA'
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: legacy }))
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('image'))
+    vi.spyOn(imageStore, 'saveImage').mockResolvedValueOnce('migrated')
+    const { face } = mount()
+    await vi.waitFor(() => expect(storedSettings()?.backgroundImage).toBe('migrated'))
+    expect(face.backgroundMatches(legacy, '')).toBe(true)
+    face.setImage({ url: 'replacement', imageDark: true })
+    expect(face.backgroundMatches(legacy, '')).toBe(false)
+  })
+
+  it('does not persist a legacy wallpaper migration that resolves after plugin unload', async () => {
+    const legacy = 'data:image/png;base64,AAAA'
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, backgroundImage: legacy }))
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('image'))
+    const save = vi.spyOn(imageStore, 'saveImage')
+    let finish: ((key: string) => void) | undefined
+    save.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const remove = vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
+    mount()
+    await vi.waitFor(() => expect(save).toHaveBeenCalled())
+    while (effectDisposers.length > 0) effectDisposers.pop()?.()
+    expect(save.mock.calls[0]?.[2]?.aborted).toBe(true)
+    finish?.('late-migration')
+    await vi.waitFor(() => expect(remove).toHaveBeenCalledWith('late-migration'))
+    expect(storedSettings()?.backgroundImage).toBe(legacy)
+  })
+
+  it('preserves the reset and allows retry after an undo write fails', async () => {
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+    const { store, face } = mount()
+    const key = await videoStore.saveVideo(new Blob(['clip']), 'clip.mp4')
+    face.setVideo(key)
+    face.resetAll()
+    const quota = vi.spyOn(Storage.prototype, 'setItem')
+    quota.mockImplementationOnce(() => { throw new Error('quota') })
+    await face.undo()
+    expect(store.getSnapshot().settings.backgroundVideo).toBe('')
+    expect(storedSettings()?.backgroundVideo).toBe('')
+    expect(store.getSnapshot().undoAt).toBe('reset')
+    expect(del).not.toHaveBeenCalled()
+    expect(sessionStorage.getItem('dsh-ui-appearance.reload-cleanup')).toBeNull()
+    await face.undo()
+    expect(storedSettings()?.backgroundVideo).toBe(key)
+    expect(store.getSnapshot().undoAt).toBeNull()
+    expect(del).not.toHaveBeenCalled()
+  })
+
+  it('undoes an unsaved snapshot while writes still fail if the restored settings are saved', () => {
+    const { store, face } = mount()
+    face.set('glassBlur', 4)
+    const quota = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('quota') })
+    face.applyPatch!({ glassBlur: 12 })
+    expect(store.getSnapshot().settings.glassBlur).toBe(12)
+    face.undo()
+    expect(store.getSnapshot().settings.glassBlur).toBe(4)
+    expect(store.getSnapshot().undoAt).toBeNull()
+    expect(quota).toHaveBeenCalledOnce()
+  })
+
+  it('collects media from a saved reset if a failed edit ends its undo window', () => {
+    const del = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
+    const { store, face } = mount()
+    face.setVideo('retired')
+    face.resetAll()
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => { throw new Error('quota') })
+    face.set('glassBlur', 8)
+    expect(store.getSnapshot().undoAt).toBeNull()
+    expect(storedSettings()?.backgroundVideo).toBe('')
+    expect(del).toHaveBeenCalledExactlyOnceWith('retired', expect.any(Function))
+  })
+
+  it('keeps the undo location tied to the last effective change', () => {
+    const { store, face } = mount()
+    face.applyModePreset!('light', 'default')
+    face.applyPatch!({ surfaceAlpha: 0.42 })
+    expect(store.getSnapshot().undoAt).toBe('snapshot')
+    face.applyModePreset!('light', 'default')
+    expect(store.getSnapshot().undoAt).toBe('snapshot')
+    face.undo()
+    expect(storedSettings()?.surfaceAlpha).toBe(1)
+  })
+
+  it('treats a focal grid edit as an ordinary edit and can undo a position-only import', () => {
+    const { store, face } = mount()
+    face.applyPatch!({ backgroundPositionX: 10 }, false)
+    expect(store.getSnapshot().undoAt).toBeNull()
+    face.applyPatch!({ backgroundPositionX: 20 })
+    expect(store.getSnapshot().undoAt).toBe('snapshot')
+    face.applyPatch!({ backgroundPositionX: 20 }, false)
+    expect(store.getSnapshot().undoAt).toBe('snapshot')
+    face.undo()
+    expect(storedSettings()?.backgroundPositionX).toBe(10)
+  })
+
+  it('applies a remote appearance picked up during cleanup replay before the row mounts', () => {
+    const { ctx, overrideTokens } = fakeCtx()
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, surfaceAlpha: 0.3 }))
+    sessionStorage.setItem('dsh-ui-appearance.reload-cleanup', JSON.stringify({ images: ['retired'] }))
+    vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
+    const getItem = Storage.prototype.getItem
+    let settingsReads = 0
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function (this: Storage, key) {
+      if (key === STORAGE_KEY && ++settingsReads <= 2) return JSON.stringify(DEFAULT_SETTINGS)
+      return getItem.call(this, key)
+    })
+    const frame = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(42)
+    apply(ctx)
+    const callback = frame.mock.calls[0]?.[0]
+    expect(callback).toBeDefined()
+    overrideTokens.mockClear()
+    callback?.(0)
+    expect(overrideTokens).toHaveBeenCalled()
+    expect(document.documentElement.hasAttribute('data-dsw-translucent-surface')).toBe(true)
+  })
+
+  it.each([null, '{"accent":"#123456"}', '{"backgroundImage":"live"}'])(
+    'replays cleanup against missing or legacy settings %s without deleting live keys', raw => {
+      if (raw !== null) localStorage.setItem(STORAGE_KEY, raw)
+      sessionStorage.setItem('dsh-ui-appearance.reload-cleanup', JSON.stringify({ images: ['old', 'live'] }))
+      const del = vi.spyOn(imageStore, 'deleteImage').mockResolvedValue(undefined)
+      mount()
+      expect(del).toHaveBeenCalledWith('old', expect.any(Function))
+      if (raw?.includes('live')) expect(del).not.toHaveBeenCalledWith('live', expect.any(Function))
+    },
+  )
+
   it('boots with the persisted section', () => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, accent: '#112233' }))
     const { store } = mount()
@@ -221,11 +674,11 @@ describe('apply write path (localStorage)', () => {
     expect(del).not.toHaveBeenCalled()
     face.setVideo('key-b')
     expect(storedSettings()?.backgroundVideo).toBe('key-b')
-    expect(del).toHaveBeenCalledWith('key-a')
+    expect(del).toHaveBeenCalledWith('key-a', expect.any(Function))
     del.mockClear()
     face.setVideo(null)
     expect(storedSettings()?.backgroundVideo).toBe('')
-    expect(del).toHaveBeenCalledWith('key-b')
+    expect(del).toHaveBeenCalledWith('key-b', expect.any(Function))
   })
 
   it('setting sidebarAlpha keeps sidebarOpaque in sync and preserves intermediate values', () => {
@@ -473,7 +926,7 @@ describe('apply write path (localStorage)', () => {
     // 1. Start with an image, then applyPatch a video: clears image + imageDark and deletes old image
     face.setImage({ url: 'img-1', imageDark: true })
     face.applyPatch!({ backgroundVideo: 'vid-1' })
-    expect(delImage).toHaveBeenCalledWith('img-1')
+    expect(delImage).toHaveBeenCalledWith('img-1', expect.any(Function))
     expect(store.getSnapshot().settings.backgroundVideo).toBe('vid-1')
     expect(store.getSnapshot().settings.backgroundImage).toBe('')
     expect(store.getSnapshot().settings.imageDark).toBe(false)
@@ -482,7 +935,7 @@ describe('apply write path (localStorage)', () => {
     delImage.mockClear()
     delVideo.mockClear()
     face.applyPatch!({ backgroundImage: 'img-2', imageDark: true })
-    expect(delVideo).toHaveBeenCalledWith('vid-1')
+    expect(delVideo).toHaveBeenCalledWith('vid-1', expect.any(Function))
     expect(store.getSnapshot().settings.backgroundImage).toBe('img-2')
     expect(store.getSnapshot().settings.imageDark).toBe(true)
     expect(store.getSnapshot().settings.backgroundVideo).toBe('')
@@ -491,8 +944,8 @@ describe('apply write path (localStorage)', () => {
     delImage.mockClear()
     delVideo.mockClear()
     face.applyPatch!({ backgroundImage: 'img-both', backgroundVideo: 'vid-both', imageDark: true })
-    expect(delImage).toHaveBeenCalledWith('img-2')
-    expect(delImage).not.toHaveBeenCalledWith('img-both')
+    expect(delImage).toHaveBeenCalledWith('img-2', expect.any(Function))
+    expect(delImage).not.toHaveBeenCalledWith('img-both', expect.any(Function))
     expect(store.getSnapshot().settings.backgroundVideo).toBe('vid-both')
     expect(store.getSnapshot().settings.backgroundImage).toBe('')
     expect(store.getSnapshot().settings.imageDark).toBe(false)
@@ -501,7 +954,7 @@ describe('apply write path (localStorage)', () => {
     delImage.mockClear()
     delVideo.mockClear()
     face.setImage({ url: 'img-3', imageDark: false })
-    expect(delVideo).toHaveBeenCalledWith('vid-both')
+    expect(delVideo).toHaveBeenCalledWith('vid-both', expect.any(Function))
     expect(store.getSnapshot().settings.backgroundImage).toBe('img-3')
     expect(store.getSnapshot().settings.backgroundVideo).toBe('')
   })
@@ -741,8 +1194,8 @@ describe('apply write path (localStorage)', () => {
 
     setItemSpy.mockRestore()
     face.set('glassBlur', 6)
-    expect(delImage).toHaveBeenCalledWith('img-1')
-    expect(delVideo).toHaveBeenCalledWith('vid-1')
+    expect(delImage).toHaveBeenCalledWith('img-1', expect.any(Function))
+    expect(delVideo).toHaveBeenCalledWith('vid-1', expect.any(Function))
     delImage.mockClear()
     delVideo.mockClear()
 
@@ -764,8 +1217,8 @@ describe('apply write path (localStorage)', () => {
     const delVideo2 = vi.spyOn(videoStore, 'deleteVideo').mockResolvedValue(undefined)
     const delImage2 = vi.mocked(imageStore.deleteImage)
     face.set('glassBlur', 8)
-    expect(delImage2).toHaveBeenCalledWith('img-3')
-    expect(delVideo2).toHaveBeenCalledWith('vid-2')
+    expect(delImage2).toHaveBeenCalledWith('img-3', expect.any(Function))
+    expect(delVideo2).toHaveBeenCalledWith('vid-2', expect.any(Function))
     delImage2.mockClear()
     delVideo2.mockClear()
 
@@ -782,7 +1235,7 @@ describe('apply write path (localStorage)', () => {
     expect(delVideo2).not.toHaveBeenCalled()
     clearQuotaSpy.mockRestore()
     face.set('glassBlur', 9)
-    expect(delVideo2).toHaveBeenCalledWith('vid-clear-1')
+    expect(delVideo2).toHaveBeenCalledWith('vid-clear-1', expect.any(Function))
     delVideo2.mockClear()
 
     // 4. applyPatch (including unowned incoming backgroundImage) and resetAll defer deletes until persist succeeds
@@ -804,10 +1257,10 @@ describe('apply write path (localStorage)', () => {
 
     quotaSpy.mockRestore()
     face.set('surfaceAlpha', 0.9)
-    expect(delImage2).toHaveBeenCalledWith('img-4')
-    expect(delImage2).not.toHaveBeenCalledWith('img-unowned')
-    expect(delVideo2).toHaveBeenCalledWith('vid-4')
-    expect(delVideo2).toHaveBeenCalledWith('vid-new')
+    expect(delImage2).toHaveBeenCalledWith('img-4', expect.any(Function))
+    expect(delImage2).not.toHaveBeenCalledWith('img-unowned', expect.any(Function))
+    expect(delVideo2).toHaveBeenCalledWith('vid-4', expect.any(Function))
+    expect(delVideo2).toHaveBeenCalledWith('vid-new', expect.any(Function))
   })
 
   it('retains a queued media key if restored by another tab before persistence succeeds', () => {
@@ -834,7 +1287,7 @@ describe('apply write path (localStorage)', () => {
     window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY }))
 
     face.set('glassBlur', 4)
-    expect(delImage).not.toHaveBeenCalledWith('img-keep')
+    expect(delImage).not.toHaveBeenCalledWith('img-keep', expect.any(Function))
     expect(delVideo).not.toHaveBeenCalled()
   })
 

@@ -1032,7 +1032,7 @@ export class AppearanceApplier {
     // row — otherwise the failure is indistinguishable from "no background".
     video.onerror = (): void => {
       if (this.videoEl !== video || this.videoReqId !== reqId) return
-      this.videoKey = ''
+      // Keep the failed key until the source changes. Slider updates also call syncVideo.
       this.layer.removeAttribute('data-video')
       this.teardownVideo()
       this.reportVideoError(true)

@@ -9,7 +9,6 @@ import {
 } from '../src/appearance-settings.ts'
 import {
   type AppearanceVisualSettings,
-  MATERIAL_PRESETS,
   SCHEME_VERSION,
   buildSnapshotObject,
   exportAppearanceSnapshot,
@@ -37,47 +36,6 @@ const VISUAL_KEYS: ReadonlyArray<keyof AppearanceVisualSettings> = [
   'emphasisAlpha',
   'lowPowerMode',
 ]
-
-describe('MATERIAL_PRESETS', () => {
-  it('defines solid, frosted, translucent, and clear material presets with exact alpha and blur values', () => {
-    expect(MATERIAL_PRESETS.solid).toEqual({
-      surfaceAlpha: 1,
-      sidebarAlpha: 1,
-      modalAlpha: 1,
-      popoverAlpha: 1,
-      inputAlpha: 1,
-      codeAlpha: 1,
-      glassBlur: 0,
-    })
-    expect(MATERIAL_PRESETS.frosted).toEqual({
-      surfaceAlpha: 0.72,
-      sidebarAlpha: 0.78,
-      modalAlpha: 0.88,
-      popoverAlpha: 0.92,
-      inputAlpha: 0.78,
-      codeAlpha: 0.76,
-      glassBlur: 12,
-    })
-    expect(MATERIAL_PRESETS.translucent).toEqual({
-      surfaceAlpha: 0.35,
-      sidebarAlpha: 0.45,
-      modalAlpha: 0.82,
-      popoverAlpha: 0.9,
-      inputAlpha: 0.55,
-      codeAlpha: 0.45,
-      glassBlur: 6,
-    })
-    expect(MATERIAL_PRESETS.clear).toEqual({
-      surfaceAlpha: 0,
-      sidebarAlpha: 0,
-      modalAlpha: 0,
-      popoverAlpha: 0,
-      inputAlpha: 0,
-      codeAlpha: 0,
-      glassBlur: 5,
-    })
-  })
-})
 
 describe('exportColorScheme / buildSnapshotObject (v2)', () => {
   it('exports version 2 envelope with all 6 color roles and all 15 visual fields, excluding media and enabled', () => {
